@@ -6,6 +6,7 @@ export interface CibleResolue {
   domaine: string;
   titre: string;
   apercu: string;
+  image?: string;
   score: number;
   categorie: Exclude<Categorie, 'Tous'>;
 }
@@ -231,57 +232,120 @@ export async function chercherSourcesNatives(saisie: string): Promise<CibleResol
   const propre = saisie.trim();
   if (!propre) return [];
   const q = encodeURIComponent(propre);
+  const reqNorm = sansAccents(propre);
+  const termes = reqNorm.split(/\s+/).filter((m) => m.length >= 2);
+  const bonusTitre = (titre: string): number => {
+    const t = sansAccents(titre.trim());
+    if (reqNorm && t === reqNorm) return 45;
+    if (reqNorm && t.startsWith(reqNorm)) return 28;
+    if (termes.length && termes.every((m) => t.includes(m))) return 22;
+    return 0;
+  };
   const sources = [
     {
-      api: `https://fr.wikipedia.org/w/api.php?action=query&list=search&srsearch=${q}&srlimit=5&utf8=1&format=json&origin=*`,
+      api: `https://fr.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${q}&gsrlimit=5&prop=extracts|pageimages|info&exintro=1&explaintext=1&exchars=300&piprop=thumbnail&pithumbsize=320&inprop=url&format=json&origin=*`,
       base: 'https://fr.wikipedia.org/wiki/',
-      scoreBase: 85,
+      scoreBase: 56,
     },
     {
-      api: `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${q}&srlimit=3&utf8=1&format=json&origin=*`,
+      api: `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${q}&gsrlimit=4&prop=extracts|pageimages|info&exintro=1&explaintext=1&exchars=300&piprop=thumbnail&pithumbsize=320&inprop=url&format=json&origin=*`,
       base: 'https://en.wikipedia.org/wiki/',
-      scoreBase: 72,
+      scoreBase: 50,
     },
     {
-      api: `https://fr.wiktionary.org/w/api.php?action=query&list=search&srsearch=${q}&srlimit=2&utf8=1&format=json&origin=*`,
+      api: `https://fr.wiktionary.org/w/api.php?action=query&generator=search&gsrsearch=${q}&gsrlimit=3&prop=extracts|info&exintro=1&explaintext=1&exchars=260&inprop=url&format=json&origin=*`,
       base: 'https://fr.wiktionary.org/wiki/',
-      scoreBase: 68,
+      scoreBase: 48,
+    },
+    {
+      api: `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${q}&language=fr&limit=3&format=json&origin=*`,
+      base: 'https://www.wikidata.org/entity/',
+      scoreBase: 42,
     },
   ];
-  const resultats: CibleResolue[] = [];
+  const bruts: CibleResolue[] = [];
   const vus = new Set<string>();
 
   for (let i = 0; i < sources.length; i++) {
-    if (i > 0 && resultats.length >= 3) break;
-    if (resultats.length >= 5) break;
+    if (i >= 2 && bruts.length >= 6) break;
     const src = sources[i];
     try {
       const r = await fetch(src.api);
       if (!r.ok) continue;
       const data = await r.json();
-      const items: Array<{ title?: string; snippet?: string }> = data?.query?.search || [];
-      for (let j = 0; j < items.length && resultats.length < 5; j++) {
-        const titre = String(items[j]?.title || '').trim();
-        if (!titre) continue;
-        const url = `${src.base}${encodeURIComponent(titre.replace(/ /g, '_'))}`;
-        if (vus.has(url)) continue;
-        vus.add(url);
-        const apercu =
-          nettoyerExtrait(String(items[j]?.snippet || '')) ||
-          'Article encyclopédique prêt à être ouvert.';
-        resultats.push({
-          id: resultats.length,
-          url,
-          domaine: extraireDomaine(url),
-          titre,
-          apercu,
-          score: Math.max(10, src.scoreBase - j * 3),
-          categorie: classifierUrl(url),
-        });
+      if (data?.query?.pages) {
+        const pages = (
+          Object.values(data.query.pages) as Array<{
+            title?: string;
+            index?: number;
+            extract?: string;
+            canonicalurl?: string;
+            fullurl?: string;
+            thumbnail?: { source?: string };
+          }>
+        ).sort((a, b) => (a.index ?? 99) - (b.index ?? 99));
+        for (let j = 0; j < pages.length; j++) {
+          const p = pages[j];
+          const titre = String(p?.title || '').trim();
+          if (!titre) continue;
+          const url =
+            p.canonicalurl ||
+            p.fullurl ||
+            `${src.base}${encodeURIComponent(titre.replace(/ /g, '_'))}`;
+          if (vus.has(url)) continue;
+          vus.add(url);
+          const apercu =
+            nettoyerExtrait(String(p.extract || '')) || `Consulter « ${titre} ».`;
+          const image =
+            p.thumbnail?.source &&
+            (p.thumbnail.source.startsWith('https://upload.wikimedia.org/') ||
+              p.thumbnail.source.startsWith('https://thumb.wikimedia.org/'))
+              ? p.thumbnail.source
+              : undefined;
+          bruts.push({
+            id: bruts.length,
+            url,
+            domaine: extraireDomaine(url),
+            titre,
+            apercu,
+            image,
+            score: Math.min(99, Math.max(10, src.scoreBase - j * 3) + bonusTitre(titre)),
+            categorie: classifierUrl(url),
+          });
+        }
+      } else if (Array.isArray(data?.search)) {
+        const items = data.search as Array<{
+          label?: string;
+          description?: string;
+          concepturi?: string;
+          url?: string;
+        }>;
+        for (let j = 0; j < items.length; j++) {
+          const it = items[j];
+          const titre = String(it?.label || '').trim();
+          const rawUrl = String(it?.concepturi || it?.url || '');
+          const url = rawUrl.startsWith('//')
+            ? `https:${rawUrl}`
+            : rawUrl.replace(/^http:\/\//, 'https://');
+          if (!titre || !url || vus.has(url)) continue;
+          vus.add(url);
+          const apercu =
+            String(it?.description || '').trim() || `Fiche d’information sur « ${titre} ».`;
+          bruts.push({
+            id: bruts.length,
+            url,
+            domaine: extraireDomaine(url),
+            titre,
+            apercu,
+            score: Math.min(99, Math.max(10, src.scoreBase - j * 3) + bonusTitre(titre)),
+            categorie: classifierUrl(url),
+          });
+        }
       }
     } catch {
       // Source temporairement inaccessible : on passe à la suivante.
     }
   }
-  return resultats;
+  bruts.sort((a, b) => b.score - a.score);
+  return bruts.slice(0, 8).map((c, id) => ({ ...c, id }));
 }

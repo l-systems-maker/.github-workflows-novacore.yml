@@ -458,16 +458,25 @@
 //A|
 //A|   async function chercherNativeMobile(query) {
 //A|     const q = encodeURIComponent(query.trim());
+//A|     const reqNorm = sansAccents(query.trim());
+//A|     const termes = reqNorm.split(/\s+/).filter((m) => m.length >= 2);
+//A|     const bonusTitre = (titre) => {
+//A|       const t = sansAccents(String(titre || '').trim());
+//A|       if (reqNorm && t === reqNorm) return 45;
+//A|       if (reqNorm && t.startsWith(reqNorm)) return 28;
+//A|       if (termes.length && termes.every((m) => t.includes(m))) return 22;
+//A|       return 0;
+//A|     };
 //A|     const sources = [
-//A|       { api: `https://fr.wikipedia.org/w/api.php?action=query&list=search&srsearch=${q}&srlimit=5&utf8=1&format=json&origin=*`, base: 'https://fr.wikipedia.org/wiki/', scoreBase: 85 },
-//A|       { api: `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${q}&srlimit=3&utf8=1&format=json&origin=*`, base: 'https://en.wikipedia.org/wiki/', scoreBase: 72 },
-//A|       { api: `https://fr.wiktionary.org/w/api.php?action=query&list=search&srsearch=${q}&srlimit=2&utf8=1&format=json&origin=*`, base: 'https://fr.wiktionary.org/wiki/', scoreBase: 68 },
+//A|       { api: `https://fr.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${q}&gsrlimit=5&prop=extracts|pageimages|info&exintro=1&explaintext=1&exchars=300&piprop=thumbnail&pithumbsize=320&inprop=url&format=json&origin=*`, base: 'https://fr.wikipedia.org/wiki/', scoreBase: 56 },
+//A|       { api: `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${q}&gsrlimit=4&prop=extracts|pageimages|info&exintro=1&explaintext=1&exchars=300&piprop=thumbnail&pithumbsize=320&inprop=url&format=json&origin=*`, base: 'https://en.wikipedia.org/wiki/', scoreBase: 50 },
+//A|       { api: `https://fr.wiktionary.org/w/api.php?action=query&generator=search&gsrsearch=${q}&gsrlimit=3&prop=extracts|info&exintro=1&explaintext=1&exchars=260&inprop=url&format=json&origin=*`, base: 'https://fr.wiktionary.org/wiki/', scoreBase: 48 },
+//A|       { api: `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${q}&language=fr&limit=3&format=json&origin=*`, base: 'https://www.wikidata.org/entity/', scoreBase: 42 },
 //A|     ];
-//A|     const cartes = [];
+//A|     const bruts = [];
 //A|     const vus = new Set();
 //A|     for (let i = 0; i < sources.length; i++) {
-//A|       if (i > 0 && cartes.length >= 3) break;
-//A|       if (cartes.length >= 5) break;
+//A|       if (i >= 2 && bruts.length >= 6) break;
 //A|       const src = sources[i];
 //A|       const ctrl = new AbortController();
 //A|       const t = setTimeout(() => ctrl.abort(), 8000);
@@ -475,23 +484,29 @@
 //A|         const r = await fetch(src.api, { signal: ctrl.signal });
 //A|         if (!r.ok) continue;
 //A|         const data = await r.json();
-//A|         const items = data?.query?.search || [];
-//A|         for (let j = 0; j < items.length && cartes.length < 5; j++) {
-//A|           const it = items[j];
-//A|           const titre = String(it?.title || '').trim();
-//A|           if (!titre) continue;
-//A|           const url = src.base + encodeURIComponent(titre.replace(/ /g, '_'));
-//A|           if (vus.has(url)) continue;
-//A|           vus.add(url);
-//A|           const apercu = net(String(it?.snippet || ''));
-//A|           cartes.push({
-//A|             etat: 'recu',
-//A|             url,
-//A|             titre,
-//A|             apercu,
-//A|             texte: apercu,
-//A|             score: Math.max(10, src.scoreBase - j * 3),
-//A|             incomplet: false,
+//A|         if (data?.query?.pages) {
+//A|           const pages = Object.values(data.query.pages).sort((a, b) => (a.index || 99) - (b.index || 99));
+//A|           pages.forEach((p, idx) => {
+//A|             const titre = String(p?.title || '').trim();
+//A|             if (!titre) return;
+//A|             const url = p.canonicalurl || p.fullurl || (src.base + encodeURIComponent(titre.replace(/ /g, '_')));
+//A|             if (vus.has(url)) return;
+//A|             vus.add(url);
+//A|             const apercu = net(String(p.extract || '')) || `Consulter « ${titre} ».`;
+//A|             const image = p?.thumbnail?.source || '';
+//A|             const score = Math.min(99, Math.max(10, src.scoreBase - idx * 3) + bonusTitre(titre));
+//A|             bruts.push({ etat: 'recu', url, titre, apercu, texte: apercu, image, score, incomplet: false });
+//A|           });
+//A|         } else if (Array.isArray(data?.search)) {
+//A|           data.search.forEach((it, idx) => {
+//A|             const titre = String(it?.label || '').trim();
+//A|             const rawUrl = String(it?.concepturi || it?.url || '');
+//A|             const url = rawUrl.startsWith('//') ? 'https:' + rawUrl : rawUrl.replace(/^http:\/\//, 'https://');
+//A|             if (!titre || !url || vus.has(url)) return;
+//A|             vus.add(url);
+//A|             const apercu = net(String(it?.description || '')) || `Fiche d’information sur « ${titre} ».`;
+//A|             const score = Math.min(99, Math.max(10, src.scoreBase - idx * 3) + bonusTitre(titre));
+//A|             bruts.push({ etat: 'recu', url, titre, apercu, texte: apercu, image: '', score, incomplet: false });
 //A|           });
 //A|         }
 //A|       } catch (e) {
@@ -499,7 +514,8 @@
 //A|         clearTimeout(t);
 //A|       }
 //A|     }
-//A|     return cartes;
+//A|     bruts.sort((a, b) => (b.score || 0) - (a.score || 0));
+//A|     return bruts.slice(0, 8);
 //A|   }
 //A|
 //A|   async function chercher({ tabId, query, seq }) {
@@ -637,21 +653,543 @@
 /// Configuration de la fenêtre.
 const CONFIG: &str = r####"{ "identifier": "com.exemple.marteaunoir", "title": "Nova", "icon": "assets/nova.png", "width": 960, "height": 640, "webview": "app/index.html", "scripts": [] }"####;
 
-/// Page de la WebView.
+/// Page de la WebView (moteur de rendu HTML/CSS natif de Nova).
 const INDEX_HTML: &str = r####"<!doctype html>
+<html lang="fr">
+<head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data: https://upload.wikimedia.org https://thumb.wikimedia.org; connect-src https://fr.wikipedia.org https://en.wikipedia.org https://fr.wiktionary.org https://www.wikidata.org">
 <title>Nova</title>
+<style>
+  :root {
+    --fond: #070B14;
+    --barre: #111827;
+    --carte: #161E31;
+    --survol: #1E2942;
+    --bord: #24304A;
+    --cyan: #38BDF8;
+    --cyan-clair: #7DD3FC;
+    --texte: #F8FAFC;
+    --corps: #CBD5E1;
+    --discret: #94A3B8;
+    --ambre: #F59E0B;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--fond);
+    color: var(--texte);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input { font-family: inherit; }
+  .app { display: flex; flex-direction: column; min-height: 100vh; }
+
+  .tabs {
+    height: 40px;
+    background: #0B1120;
+    border-bottom: 1px solid var(--bord);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 12px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    flex-shrink: 0;
+  }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab {
+    display: inline-flex;
+    align-items: center;
+    height: 28px;
+    border-radius: 8px;
+    background: var(--barre);
+    border: 1px solid var(--bord);
+    color: var(--discret);
+    font-size: 12px;
+    white-space: nowrap;
+    flex-shrink: 0;
+    overflow: hidden;
+  }
+  .tab.actif {
+    background: var(--carte);
+    border-color: var(--cyan);
+    color: var(--texte);
+  }
+  .tab-titre {
+    background: none;
+    border: 0;
+    color: inherit;
+    padding: 0 10px;
+    height: 100%;
+    cursor: pointer;
+    max-width: 170px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tab-fermer {
+    background: none;
+    border: 0;
+    border-left: 1px solid rgba(255,255,255,0.06);
+    color: var(--discret);
+    width: 24px;
+    height: 100%;
+    cursor: pointer;
+    font-size: 14px;
+    line-height: 1;
+  }
+  .tab-fermer:hover { color: var(--texte); background: rgba(255,255,255,0.06); }
+  .tabs-spacer { flex: 1; }
+  .tab-action {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 8px;
+    background: var(--barre);
+    border: 1px solid var(--bord);
+    color: var(--discret);
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .tab-action:hover { border-color: var(--cyan); color: var(--texte); }
+
+  .page-bar {
+    height: 48px;
+    background: var(--barre);
+    border-bottom: 1px solid var(--bord);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 14px;
+    flex-shrink: 0;
+  }
+  .btn-retour {
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid rgba(56,189,248,0.55);
+    background: var(--carte);
+    color: var(--texte);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn-retour:hover { background: var(--survol); border-color: var(--cyan); }
+  .page-url {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    color: var(--cyan);
+  }
+  .page-url.msg { font-family: inherit; color: var(--ambre); }
+
+  .header-recherche {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: rgba(7, 11, 20, 0.96);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--bord);
+    padding: 14px 24px 0;
+  }
+  .header-ligne {
+    max-width: 1120px;
+    margin: 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .brand-mini {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: none;
+    border: 0;
+    color: var(--texte);
+    font-size: 19px;
+    font-weight: 700;
+    cursor: pointer;
+    flex-shrink: 0;
+    padding: 0;
+  }
+  .search-form {
+    flex: 1;
+    max-width: 680px;
+    display: flex;
+    align-items: center;
+    height: 44px;
+    background: var(--barre);
+    border: 1px solid var(--bord);
+    border-radius: 999px;
+    padding: 0 6px 0 18px;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  .search-form:focus-within {
+    border-color: var(--cyan);
+    box-shadow: 0 0 0 3px rgba(56,189,248,0.14);
+  }
+  .search-input {
+    flex: 1;
+    min-width: 0;
+    background: transparent;
+    border: 0;
+    outline: none;
+    color: var(--texte);
+    font-size: 15px;
+  }
+  .search-input::placeholder { color: rgba(148,163,184,0.72); }
+  .search-icon-btn {
+    width: 34px;
+    height: 34px;
+    border: 0;
+    background: transparent;
+    color: var(--discret);
+    border-radius: 999px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .search-icon-btn:hover { color: var(--texte); background: var(--survol); }
+  .search-submit {
+    height: 34px;
+    padding: 0 16px;
+    margin-left: 4px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--cyan);
+    color: var(--fond);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .search-submit:hover { background: var(--cyan-clair); }
+
+  .filtres-ligne {
+    max-width: 1120px;
+    margin: 10px auto 0;
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    flex-wrap: wrap;
+  }
+  .filtres { display: flex; align-items: center; gap: 4px; }
+  .filtre {
+    background: none;
+    border: 0;
+    border-bottom: 3px solid transparent;
+    color: var(--discret);
+    padding: 8px 12px 10px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .filtre:hover { color: var(--texte); }
+  .filtre.actif { color: var(--cyan); border-bottom-color: var(--cyan); }
+  .url-locale {
+    margin-left: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    color: var(--cyan);
+    max-width: 400px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding-bottom: 8px;
+  }
+
+  .accueil {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 40px 20px 80px;
+    text-align: center;
+  }
+  .accueil h1 {
+    margin: 18px 0 6px;
+    font-size: 46px;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+  }
+  .accueil .sous {
+    margin: 0 0 28px;
+    color: var(--discret);
+    font-size: 15px;
+  }
+  .accueil .search-form {
+    width: 100%;
+    max-width: 620px;
+    height: 52px;
+    padding: 0 8px 0 22px;
+  }
+  .accueil .search-submit { height: 38px; padding: 0 20px; font-size: 14px; }
+  .raccourcis {
+    margin-top: 22px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+  }
+  .raccourci {
+    height: 36px;
+    padding: 0 16px;
+    border-radius: 999px;
+    border: 1px solid var(--bord);
+    background: var(--barre);
+    color: var(--corps);
+    font-size: 13px;
+    cursor: pointer;
+    transition: border-color 0.15s, color 0.15s, background 0.15s;
+  }
+  .raccourci:hover {
+    border-color: var(--cyan);
+    background: var(--carte);
+    color: var(--texte);
+  }
+
+  .resultats-wrap {
+    flex: 1;
+    width: 100%;
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 22px 24px 60px;
+  }
+  .msg-haut {
+    margin: 0 0 14px;
+    font-size: 13px;
+    color: var(--ambre);
+  }
+  .grille {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    gap: 28px;
+    align-items: start;
+  }
+  .grille.seule { grid-template-columns: minmax(0, 740px); }
+  @media (max-width: 900px) {
+    .grille { grid-template-columns: minmax(0, 1fr); }
+    .panel-droit { order: -1; }
+    .url-locale { display: none; }
+  }
+
+  .apercu-card {
+    background: linear-gradient(180deg, rgba(22,30,49,0.98) 0%, rgba(17,24,39,0.96) 100%);
+    border: 1px solid rgba(56,189,248,0.42);
+    border-left: 3px solid var(--cyan);
+    border-radius: 16px;
+    padding: 20px 22px;
+    margin-bottom: 24px;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .apercu-card:hover { border-color: var(--cyan); background: var(--survol); }
+  .apercu-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--cyan);
+    margin: 0 0 8px;
+  }
+  .apercu-texte {
+    margin: 0 0 12px;
+    font-size: 15px;
+    line-height: 1.62;
+    color: var(--texte);
+    user-select: text;
+  }
+  .apercu-texte strong, .res-extrait strong { color: #FFFFFF; font-weight: 600; }
+  .apercu-source {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--discret);
+  }
+  .apercu-lien {
+    color: var(--cyan);
+    font-weight: 500;
+    margin-left: auto;
+  }
+
+  .liste { display: flex; flex-direction: column; gap: 22px; }
+  .res { cursor: pointer; padding: 2px 0; }
+  .res-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 4px;
+  }
+  .badge-dom {
+    width: 26px;
+    height: 26px;
+    border-radius: 999px;
+    background: var(--carte);
+    border: 1px solid var(--bord);
+    color: var(--cyan);
+    font-size: 12px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-transform: uppercase;
+    flex-shrink: 0;
+  }
+  .res-meta { min-width: 0; }
+  .res-dom { font-size: 13px; color: var(--corps); line-height: 1.25; }
+  .res-chemin {
+    font-size: 12px;
+    color: var(--discret);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 560px;
+  }
+  .res-titre {
+    margin: 4px 0 4px;
+    font-size: 19px;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--cyan);
+  }
+  .res:hover .res-titre { color: var(--cyan-clair); text-decoration: underline; }
+  .res-extrait {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--corps);
+    max-width: 680px;
+    user-select: text;
+  }
+
+  .panel-droit {
+    position: sticky;
+    top: 120px;
+    background: var(--barre);
+    border: 1px solid var(--bord);
+    border-radius: 16px;
+    overflow: hidden;
+    cursor: pointer;
+    transition: border-color 0.15s;
+  }
+  .panel-droit:hover { border-color: var(--cyan); }
+  .panel-img {
+    display: block;
+    width: 100%;
+    max-height: 220px;
+    object-fit: cover;
+    background: var(--carte);
+    border-bottom: 1px solid var(--bord);
+  }
+  .panel-body { padding: 16px 18px 18px; }
+  .panel-dom { font-size: 12px; color: var(--discret); margin: 0 0 6px; }
+  .panel-titre { font-size: 18px; font-weight: 700; color: var(--texte); margin: 0 0 8px; line-height: 1.25; }
+  .panel-texte { font-size: 13px; line-height: 1.55; color: var(--corps); margin: 0 0 14px; }
+  .panel-btn {
+    width: 100%;
+    height: 38px;
+    border-radius: 10px;
+    border: 1px solid rgba(56,189,248,0.45);
+    background: var(--carte);
+    color: var(--cyan);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .panel-droit:hover .panel-btn { background: var(--survol); color: var(--texte); border-color: var(--cyan); }
+
+  .skel-card { padding: 10px 0; }
+  .skel {
+    height: 12px;
+    border-radius: 6px;
+    margin-bottom: 10px;
+    background: linear-gradient(90deg, var(--carte) 25%, #23304d 50%, var(--carte) 75%);
+    background-size: 200% 100%;
+    animation: shimmer 1.2s infinite;
+  }
+  @keyframes shimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+  .vide {
+    padding: 40px 24px;
+    background: var(--barre);
+    border: 1px solid var(--bord);
+    border-radius: 16px;
+    text-align: center;
+    color: var(--discret);
+    font-size: 15px;
+  }
+
+  .vocal-full {
+    flex: 1;
+    min-height: 100vh;
+    background: #000000;
+    color: #FFFFFF;
+    padding: 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+  .vocal-center { align-items: center; justify-content: center; text-align: center; }
+  .vocal-full h1 { margin: 0; font-size: 38px; }
+  .vocal-full p { margin: 0; font-size: 22px; line-height: 1.45; }
+  .vocal-input {
+    width: 100%;
+    height: 52px;
+    border-radius: 10px;
+    border: 2px solid #FFFFFF;
+    background: #111111;
+    color: #FFFFFF;
+    padding: 0 16px;
+    font-size: 18px;
+  }
+  .vocal-grid { display: flex; flex-wrap: wrap; gap: 12px; }
+  .btn-jaune {
+    min-width: 190px;
+    height: 68px;
+    padding: 0 22px;
+    border: 0;
+    border-radius: 12px;
+    background: #FFD600;
+    color: #000000;
+    font-size: 20px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .btn-jaune:active { transform: scale(0.98); }
+  .vocal-dit {
+    flex: 1;
+    font-size: 22px;
+    line-height: 1.5;
+    overflow-y: auto;
+    white-space: pre-wrap;
+  }
+</style>
+</head>
 <body>
-<script src="marteau_noir_v8.js"></script>
+<div id="root" class="app"></div>
 <script src="app.js"></script>
+</body>
+</html>
 "####;
 
-/// Onglets, Skeleton Cards cliquables et barre de retour.
-const APP_JS: &str = r####"// Onglets, recherche, Skeleton Cards et page web. Tourne dans la WebView de L-Crow.
-'use strict';
+/// Interface Nova native HTML/CSS/JS : recherche multi-source, résultats façon moteur moderne, WebView et voix.
+const APP_JS: &str = r####"'use strict';
 
-// La page n'a que `ipc.postMessage` ; main.rs répond en appelant `__lcrowEvent`.
 const LCrow = (() => {
     const ecouteurs = new Map();
     window.__lcrowEvent = (event, payload) => ecouteurs.get(event)?.({ event, payload });
@@ -661,28 +1199,156 @@ const LCrow = (() => {
     };
 })();
 
-const M = MarteauNoir;
-const BARRE = 96;   // hauteur des deux barres : la page web s'affiche juste en dessous
+const BARRE = 88;
+const FILTRES = ['Tous', 'Web', 'Vidéos', 'Code'];
+const RACCOURCIS = ['Wikipédia', 'YouTube', 'Amazon', 'GitHub', 'Actualités'];
+const VIDEOS = ['youtube.com', 'youtu.be', 'vimeo.com', 'dailymotion.com', 'twitch.tv', 'tiktok.com'];
+const CODE = ['github.com', 'gitlab.com', 'stackoverflow.com', 'stackexchange.com', 'npmjs.com',
+              'crates.io', 'docs.rs', 'pypi.org', 'developer.mozilla.org'];
 
 let prochainId = 1;
 let seq = 0;
-const nouvelOnglet = () =>
-    ({ id: prochainId++, title: 'Nouvel onglet', saisie: '', seq: 0, cartes: [], message: '', page: null, filtre: 'Tous' });
+const nouvelOnglet = () => ({
+    id: prochainId++,
+    title: 'Nouvel onglet',
+    saisie: '',
+    seq: 0,
+    cartes: [],
+    message: '',
+    page: null,
+    pageEphemere: false,
+    filtre: 'Tous',
+    fallbackLance: false,
+    chargement: false
+});
 let tabs = [nouvelOnglet()];
 let courant = tabs[0];
-let pulsation = false;
 
+const root = document.getElementById('root');
 const squelette = (url = '') => ({ url, etat: 'squelette' });
 
-// ---- Page web (la seconde WebView est gérée par Rust)
+const domaine = (url) => {
+    try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return ''; }
+};
+const cheminPropre = (url) => {
+    try {
+        const u = new URL(url);
+        const h = u.hostname.replace(/^www\./, '');
+        const p = decodeURIComponent(u.pathname).replace(/_/g, ' ').split('/').filter(Boolean).slice(0, 3);
+        return p.length ? h + ' › ' + p.join(' › ') : h;
+    } catch (e) { return url || ''; }
+};
+const court = (t, n) => (t && t.length > n ? t.slice(0, n - 1) + '…' : (t || ''));
+const urlLocale = (q) => (q ? 'nova://recherche?q=' + encodeURIComponent(q) : '');
+const genre = (url) => {
+    const h = domaine(url);
+    const dans = (liste) => liste.some((d) => h === d || h.endsWith('.' + d));
+    return dans(VIDEOS) ? 'Vidéos' : dans(CODE) ? 'Code' : 'Web';
+};
+const sansAccents = (s) =>
+    String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const imageValide = (u) =>
+    typeof u === 'string' &&
+    (u.startsWith('https://upload.wikimedia.org/') || u.startsWith('https://thumb.wikimedia.org/'));
+
+function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+}
+
+function logoSvg(taille) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('width', String(taille));
+    svg.setAttribute('height', String(taille));
+    svg.setAttribute('viewBox', '0 0 100 100');
+    svg.setAttribute('aria-hidden', 'true');
+    const defs = document.createElementNS(ns, 'defs');
+    const grad = document.createElementNS(ns, 'radialGradient');
+    grad.setAttribute('id', 'nova-p-' + taille);
+    grad.setAttribute('cx', '40%');
+    grad.setAttribute('cy', '40%');
+    grad.setAttribute('r', '60%');
+    [['0%', '#38BDF8'], ['55%', '#0284C7'], ['100%', '#1E3A8A']].forEach(([off, col]) => {
+        const s = document.createElementNS(ns, 'stop');
+        s.setAttribute('offset', off);
+        s.setAttribute('stop-color', col);
+        grad.appendChild(s);
+    });
+    defs.appendChild(grad);
+    svg.appendChild(defs);
+    const back = document.createElementNS(ns, 'path');
+    back.setAttribute('d', 'M 5 50 A 45 15 0 0 1 95 50');
+    back.setAttribute('fill', 'none');
+    back.setAttribute('stroke', '#0284C7');
+    back.setAttribute('stroke-width', '4');
+    back.setAttribute('stroke-linecap', 'round');
+    back.setAttribute('transform', 'rotate(-23 50 50)');
+    svg.appendChild(back);
+    const circle = document.createElementNS(ns, 'circle');
+    circle.setAttribute('cx', '50');
+    circle.setAttribute('cy', '50');
+    circle.setAttribute('r', '28');
+    circle.setAttribute('fill', 'url(#nova-p-' + taille + ')');
+    svg.appendChild(circle);
+    const cut = document.createElementNS(ns, 'path');
+    cut.setAttribute('d', 'M 5 50 A 45 15 0 0 0 95 50');
+    cut.setAttribute('fill', 'none');
+    cut.setAttribute('stroke', '#070B14');
+    cut.setAttribute('stroke-width', '9');
+    cut.setAttribute('stroke-linecap', 'round');
+    cut.setAttribute('transform', 'rotate(-23 50 50)');
+    svg.appendChild(cut);
+    const front = document.createElementNS(ns, 'path');
+    front.setAttribute('d', 'M 5 50 A 45 15 0 0 0 95 50');
+    front.setAttribute('fill', 'none');
+    front.setAttribute('stroke', '#38BDF8');
+    front.setAttribute('stroke-width', '4');
+    front.setAttribute('stroke-linecap', 'round');
+    front.setAttribute('transform', 'rotate(-23 50 50)');
+    svg.appendChild(front);
+    return svg;
+}
+
+function texteSurligne(parent, texte, requete) {
+    const brut = String(texte || '');
+    const termes = sansAccents(requete)
+        .split(/\s+/)
+        .map((m) => m.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
+        .filter((m) => m.length >= 2);
+    if (!termes.length || !brut) {
+        parent.textContent = brut;
+        return;
+    }
+    const echappes = Array.from(new Set(termes)).map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    let regex;
+    try { regex = new RegExp('(' + echappes.join('|') + ')', 'gi'); } catch (e) { parent.textContent = brut; return; }
+    const norm = sansAccents(brut);
+    if (norm.length !== brut.length) {
+        parent.textContent = brut;
+        return;
+    }
+    let idx = 0;
+    let m;
+    while ((m = regex.exec(norm)) !== null) {
+        if (m.index > idx) parent.appendChild(document.createTextNode(brut.slice(idx, m.index)));
+        const strong = document.createElement('strong');
+        strong.textContent = brut.slice(m.index, m.index + m[0].length);
+        parent.appendChild(strong);
+        idx = m.index + m[0].length;
+    }
+    if (idx < brut.length) parent.appendChild(document.createTextNode(brut.slice(idx)));
+}
+
 function ouvrirPage(tab, url, ephemere = false) {
     tab.page = url;
     tab.pageEphemere = ephemere;
     tab.message = '';
     LCrow.emit(ephemere ? 'open-search' : 'open-url', { tabId: tab.id, url, top: BARRE });
-    M._markDirty();
+    render();
 }
-// Ferme la WebView ; l'onglet se souvient de sa page pour la rouvrir.
 function masquerPage() {
     if (courant.page) LCrow.emit('close-page', { tabId: courant.id });
 }
@@ -690,16 +1356,15 @@ function retour() {
     masquerPage();
     courant.page = null;
     courant.pageEphemere = false;
-    M._markDirty();
+    render();
 }
 
-// ---- Onglets
 function choisir(tab) {
     if (tab === courant) return;
     masquerPage();
     courant = tab;
     if (tab.page) ouvrirPage(tab, tab.page, !!tab.pageEphemere);
-    M._markDirty();
+    render();
 }
 function creer() {
     const tab = nouvelOnglet();
@@ -717,12 +1382,74 @@ function fermer(tab) {
         courant = tabs[Math.min(i, tabs.length - 1)];
         if (courant.page) ouvrirPage(courant, courant.page, !!courant.pageEphemere);
     }
-    M._markDirty();
+    render();
 }
 
-// ---- Recherche
+async function chercherDirectWebView(tab, query, mySeq) {
+    const q = encodeURIComponent(query.trim());
+    const reqNorm = sansAccents(query.trim());
+    const termes = reqNorm.split(/\s+/).filter((m) => m.length >= 2);
+    const bonusTitre = (titre) => {
+        const t = sansAccents(titre.trim());
+        if (reqNorm && t === reqNorm) return 45;
+        if (reqNorm && t.startsWith(reqNorm)) return 28;
+        if (termes.length && termes.every((m) => t.includes(m))) return 22;
+        return 0;
+    };
+    const sources = [
+        { api: `https://fr.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${q}&gsrlimit=5&prop=extracts|pageimages|info&exintro=1&explaintext=1&exchars=300&piprop=thumbnail&pithumbsize=320&inprop=url&format=json&origin=*`, base: 'https://fr.wikipedia.org/wiki/', scoreBase: 56 },
+        { api: `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${q}&gsrlimit=4&prop=extracts|pageimages|info&exintro=1&explaintext=1&exchars=300&piprop=thumbnail&pithumbsize=320&inprop=url&format=json&origin=*`, base: 'https://en.wikipedia.org/wiki/', scoreBase: 50 },
+        { api: `https://fr.wiktionary.org/w/api.php?action=query&generator=search&gsrsearch=${q}&gsrlimit=3&prop=extracts|info&exintro=1&explaintext=1&exchars=260&inprop=url&format=json&origin=*`, base: 'https://fr.wiktionary.org/wiki/', scoreBase: 48 },
+        { api: `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${q}&language=fr&limit=3&format=json&origin=*`, base: 'https://www.wikidata.org/entity/', scoreBase: 42 }
+    ];
+    const bruts = [];
+    const vus = new Set();
+    for (let i = 0; i < sources.length; i++) {
+        if (tab.seq !== mySeq) return;
+        if (i >= 2 && bruts.length >= 6) break;
+        const src = sources[i];
+        try {
+            const r = await fetch(src.api);
+            if (!r.ok) continue;
+            const data = await r.json();
+            if (data?.query?.pages) {
+                const pages = Object.values(data.query.pages).sort((a, b) => (a.index || 99) - (b.index || 99));
+                pages.forEach((p, idx) => {
+                    const titre = String(p?.title || '').trim();
+                    if (!titre) return;
+                    const url = p.canonicalurl || p.fullurl || (src.base + encodeURIComponent(titre.replace(/ /g, '_')));
+                    if (vus.has(url)) return;
+                    vus.add(url);
+                    const apercu = String(p.extract || '').replace(/\s+/g, ' ').trim() || `Consulter « ${titre} ».`;
+                    const image = p?.thumbnail?.source || '';
+                    const score = Math.min(99, Math.max(10, src.scoreBase - idx * 3) + bonusTitre(titre));
+                    bruts.push({ etat: 'recu', url, titre, apercu, texte: apercu, image, score, incomplet: false });
+                });
+            } else if (Array.isArray(data?.search)) {
+                data.search.forEach((it, idx) => {
+                    const titre = String(it?.label || '').trim();
+                    const rawUrl = String(it?.concepturi || it?.url || '');
+                    const url = rawUrl.startsWith('//') ? 'https:' + rawUrl : rawUrl.replace(/^http:\/\//, 'https://');
+                    if (!titre || !url || vus.has(url)) return;
+                    vus.add(url);
+                    const apercu = String(it?.description || '').trim() || `Fiche d’information sur « ${titre} ».`;
+                    const score = Math.min(99, Math.max(10, src.scoreBase - idx * 3) + bonusTitre(titre));
+                    bruts.push({ etat: 'recu', url, titre, apercu, texte: apercu, image: '', score, incomplet: false });
+                });
+            }
+        } catch (e) {}
+    }
+    if (tab.seq !== mySeq) return;
+    bruts.sort((a, b) => (b.score || 0) - (a.score || 0));
+    tab.cartes = bruts.slice(0, 8).map((c, id) => ({ ...c, id }));
+    tab.chargement = false;
+    tab.message = tab.cartes.length ? '' : 'Aucun résultat.';
+    annoncer(tab);
+    render();
+}
+
 function chercher(texte) {
-    const query = texte.trim();
+    const query = String(texte || '').trim();
     if (!query) return;
     masquerPage();
     courant.page = null;
@@ -732,260 +1459,75 @@ function chercher(texte) {
     courant.saisie = query;
     courant.filtre = 'Tous';
     courant.message = '';
-    courant.cartes = [squelette(), squelette(), squelette()]; // avant toute réponse
-    LCrow.emit('search', { tabId: courant.id, query, seq });
+    courant.fallbackLance = false;
+    courant.chargement = true;
+    courant.cartes = [squelette(), squelette(), squelette(), squelette()];
+    LCrow.emit('search', { tabId: courant.id, query, seq: courant.seq });
     if (mode === 'vocal') { bip(440); dire('Recherche de ' + query + '.'); }
-    M._markDirty();
+    render();
 }
 
 LCrow.listen('search-result', ({ payload: m }) => {
     const tab = tabs.find((t) => t.id === m.tabId);
-    if (!tab || m.seq !== tab.seq) return;   // onglet fermé ou ancienne recherche
+    if (!tab || m.seq !== tab.seq) return;
     if (m.type === 'cibles') {
-        tab.cartes = m.urls.map(squelette);
+        tab.cartes = (m.urls || []).map(squelette);
     } else if (m.type === 'carte') {
         tab.cartes[m.id] = m;
-    } else if (m.type === 'fin') {           // 'fin' : aucun squelette ne reste
+    } else if (m.type === 'fin') {
         tab.cartes = tab.cartes.map((c) => (c.etat === 'squelette' ? { ...c, etat: 'indisponible' } : c));
-        if (!tab.cartes.length) {
-            tab.message = m.erreur || 'Aucun résultat.';
-        } else if (m.erreur) {
-            tab.message = m.erreur;
+        const valides = tab.cartes.filter((c) => c.etat === 'recu' || c.etat === 'acces_direct');
+        if (!valides.length && !tab.fallbackLance) {
+            tab.fallbackLance = true;
+            tab.chargement = true;
+            chercherDirectWebView(tab, tab.saisie, m.seq);
+            render();
+            return;
         }
+        tab.chargement = false;
+        tab.message = !tab.cartes.length ? (m.erreur || 'Aucun résultat.') : (m.erreur || '');
         annoncer(tab);
     }
-    M._markDirty();
+    render();
 });
 
 LCrow.listen('page-state', ({ payload: m }) => {
     const tab = tabs.find((t) => t.id === m.tabId);
     if (!tab) return;
     if (m.etat === 'erreur') tab.page = null;
-    tab.message = m.message;
-    M._markDirty();
+    tab.message = m.message || '';
+    render();
 });
 
-setInterval(() => {
-    if (courant.page || !courant.cartes.some((c) => c.etat === 'squelette')) return;
-    pulsation = !pulsation;
-    M._markDirty();
-}, 450);
-
-// ---- Dessin
-// Palette Nova
-const C = { fond: '#070B14', barre: '#111827', carte: '#161E31', survol: '#1E2942', bord: '#24304A',
-            cyan: '#38BDF8', texte: '#F8FAFC', discret: '#94A3B8', vert: '#22C55E', ambre: '#F59E0B' };
-const texte = (t, fontSize, color, fontWeight = 'normal') =>
-    M.Text(t, { style: { fontSize, color, fontWeight } });
-const court = (t, n) => (t.length > n ? t.slice(0, n - 1) + '…' : t);
-const rond = (color, r, bord) => new M.BoxDecoration({
-    color, borderRadius: M.BorderRadius.circular(r), border: bord ? { color: bord, width: 1 } : null });
-const barre = (width) =>
-    M.Container({ width, height: 12, decoration: rond(pulsation ? '#2F3D5E' : C.bord, 6) });
-const bouton = (libelle, width, onTap, actif = false) =>
-    M.GestureDetector({
-        cursor: 'pointer',
-        onTap,
-        child: M.Container({
-            width, height: 32, padding: M.EdgeInsets.all(8),
-            decoration: rond(actif ? C.carte : C.barre, 8, actif ? C.cyan : C.bord),
-            child: texte(libelle, 13, actif ? C.texte : C.discret)
-        })
-    });
-
-function barreOnglets() {
-    const onglets = tabs.map((t) => {
-        const actif = t === courant;
-        return M.Row({
-            gap: 1,
-            children: [
-                bouton(court(t.title, 18), 150, () => choisir(t), actif),
-                bouton('×', 30, () => fermer(t), actif)
-            ]
-        });
-    });
-    return M.Container({
-        height: 32,
-        child: M.SingleChildScrollView({
-            axis: 'horizontal',
-            child: M.Row({ gap: 8, children: [...onglets, bouton('+', 32, creer), bouton('Tout effacer', 96, toutEffacer), bouton('Mode vocal', 96, () => choisirMode('vocal'))] })
-        })
-    });
+function filtrees() {
+    return courant.cartes
+        .filter((c) => c && (courant.filtre === 'Tous' || (!c.url ? c.etat === 'squelette' : genre(c.url) === courant.filtre)))
+        .slice()
+        .sort((a, b) => (b.score || 0) - (a.score || 0));
 }
 
-const barrePage = () =>
-    M.Container({
-        height: 36,
-        color: C.barre,
-        child: M.Row({
-            gap: 10,
-            crossAxisAlignment: 'center',
-            children: [
-                bouton('← Résultats', 120, retour, true),
-                M.Expanded({
-                    child: courant.message
-                        ? texte(court(courant.message, 80), 12, C.ambre)
-                        : texte(court(courant.page, 78), 12, C.cyan)
-                }),
-                bouton('Tout effacer', 96, toutEffacer)
-            ]
-        })
-    });
-
-// ---- Logo : planète dégradée et anneau incliné, sans image
-function peindreLogo(ctx, taille) {
-    ctx.scale(taille.width / 100, taille.height / 100);
-    const anneau = (debut, fin, couleur, largeur) => {
-        ctx.beginPath();
-        ctx.ellipse(50, 50, 45, 15, -0.4, debut, fin);
-        ctx.strokeStyle = couleur; ctx.lineWidth = largeur; ctx.lineCap = 'round'; ctx.stroke();
-    };
-    anneau(Math.PI, 2 * Math.PI, '#0284C7', 4);             // arrière, caché par la planète
-    const g = ctx.createRadialGradient(40, 40, 2, 50, 50, 30);
-    g.addColorStop(0, C.cyan); g.addColorStop(0.55, '#0284C7'); g.addColorStop(1, '#1E3A8A');
-    ctx.beginPath(); ctx.arc(50, 50, 28, 0, 2 * Math.PI); ctx.fillStyle = g; ctx.fill();
-    anneau(0, Math.PI, C.fond, 9);                          // découpe
-    anneau(0, Math.PI, C.cyan, 4);                          // avant
-}
-const logo = (n) => M.CustomPaint({ width: n, height: n, painter: peindreLogo });
-
-// ---- Accueil
-const RACCOURCIS = ['Wikipédia', 'YouTube', 'Amazon', 'GitHub', 'Actualités'];
-const accueil = () => M.Center({
-    child: M.Column({
-        gap: 14, mainAxisSize: 'min', crossAxisAlignment: 'center',
-        children: [
-            logo(120),
-            texte('Nova', 34, C.texte, 'bold'),
-            M.Wrap({
-                spacing: 10, runSpacing: 10, alignment: 'center',
-                children: RACCOURCIS.map((nom) => bouton(nom, 150, () => chercher(nom)))
-            })
-        ]
-    })
-});
-
-// ---- Filtres et URL locale
-const FILTRES = ['Tous', 'Web', 'Vidéos', 'Code'];
-const VIDEOS = ['youtube.com', 'youtu.be', 'vimeo.com', 'dailymotion.com', 'twitch.tv', 'tiktok.com'];
-const CODE = ['github.com', 'gitlab.com', 'stackoverflow.com', 'stackexchange.com', 'npmjs.com',
-              'crates.io', 'docs.rs', 'pypi.org', 'developer.mozilla.org'];
-const domaine = (url) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
-const urlLocale = (q) => (q ? 'nova://recherche?q=' + encodeURIComponent(q) : '');
-const genre = (url) => {
-    const h = domaine(url);
-    const dans = (liste) => liste.some((d) => h === d || h.endsWith('.' + d));
-    return dans(VIDEOS) ? 'Vidéos' : dans(CODE) ? 'Code' : 'Web';
-};
-const filtrees = () => courant.cartes
-    .filter((c) => courant.filtre === 'Tous' || (!c.url ? c.etat === 'squelette' : genre(c.url) === courant.filtre))
-    .slice()
-    .sort((a, b) => (b.score || 0) - (a.score || 0));
-const barreFiltres = () => M.Row({
-    gap: 8,
-    crossAxisAlignment: 'center',
-    children: [
-        ...FILTRES.map((f) =>
-            bouton(f, 80, () => { courant.filtre = f; M._markDirty(); }, courant.filtre === f)),
-        courant.saisie
-            ? M.Expanded({ child: texte(court(urlLocale(courant.saisie), 52), 12, C.cyan) })
-            : null
-    ].filter(Boolean)
-});
-
-// ---- Cartes (couleurs Nova : aperçu principal, fiche source latérale et liste)
-let survol = null;
-
-function carte(c, vedette = false, fiche = false) {
-    const entete = c.url ? texte(domaine(c.url) || court(c.url, 50), 12, C.discret) : null;
-    let lignes;
-    if (c.etat === 'squelette') {
-        lignes = [barre(200), barre(fiche ? 220 : 420), barre(fiche ? 170 : 320)];
-    } else if (c.etat === 'recu') {
-        lignes = [
-            vedette ? texte('Aperçu', 12, C.cyan, 'bold') : null,
-            texte(court(c.titre || c.url, fiche ? 54 : 84), vedette ? 20 : 16, C.texte, 'bold'),
-            texte(court(c.url, fiche ? 44 : 88), 12, C.cyan),
-            c.apercu ? texte(court(c.apercu, fiche ? 180 : vedette ? 320 : 220), vedette ? 14 : 13, vedette ? '#CBD5E1' : C.discret) : null
-        ];
-    } else {
-        lignes = [
-            texte(court(c.url, 88), 14, C.cyan, 'bold'),
-            c.raison ? texte(court(c.raison, 96), 12, C.discret) : null
-        ];
-    }
-    const actif = !!c.url && survol === c.url;
-    const boite = M.Container({
-        padding: M.EdgeInsets.all(vedette ? 18 : 14),
-        decoration: rond(actif ? C.survol : C.carte, 12, actif || vedette ? C.cyan : C.bord),
-        child: M.Column({ gap: 8, crossAxisAlignment: 'stretch', mainAxisSize: 'min',
-                          children: [entete, ...lignes].filter(Boolean) })
-    });
-    if (!c.url) return boite;                // squelette sans adresse connue
-    return M.GestureDetector({
-        cursor: 'pointer',
-        onHover: (dessus) => {
-            if (dessus) survol = c.url;
-            else if (survol === c.url) survol = null;
-        },
-        onTap: () => { survol = null; ouvrirPage(courant, c.url); },
-        child: boite
-    });
-}
-
-function resultats() {
-    const liste = filtrees();
-    const vedette = liste.find((c) => c.etat === 'recu');
-    const enfants = [];
-    if (vedette) {
-        const reste = liste.filter((c) => c !== vedette);
-        const fiche = reste[0];
-        if (fiche) {
-            enfants.push(M.Row({
-                gap: 12,
-                crossAxisAlignment: 'start',
-                children: [
-                    M.Expanded({ child: carte(vedette, true, false) }),
-                    M.Container({ width: 290, child: carte(fiche, false, true) })
-                ]
-            }));
-            for (const c of reste.slice(1)) enfants.push(carte(c));
-        } else {
-            enfants.push(carte(vedette, true, false));
-        }
-    } else {
-        for (const c of liste) enfants.push(carte(c));
-    }
-    if (!enfants.length) enfants.push(texte(`Aucun résultat dans « ${courant.filtre} ».`, 13, C.discret));
-    return M.SingleChildScrollView({
-        key: 'resultats-' + courant.id + '-' + courant.filtre,
-        child: M.Column({ gap: 12, crossAxisAlignment: 'stretch', children: enfants })
-    });
-}
-
-// ---- Voix : accueil, lecture, bips (la reconnaissance arrive par l'événement « voix »)
 const QUESTION = 'Bienvenue. Souhaitez-vous activer la navigation vocale complète, ou préférez-vous continuer manuellement ?';
-let mode = null;                       // null : premier lancement ; puis 'manuel' ou 'vocal'
+let mode = null;
 try { mode = localStorage.getItem('nova_mode'); } catch (e) {}
 let lu = -1, dernier = '', tour = 0, parle = false, audio;
 const synth = window.speechSynthesis;
-const micro = (actif, parle = false) => LCrow.emit('micro', { actif, parle });
+const micro = (actif, enParole = false) => LCrow.emit('micro', { actif, parle: enParole });
 function taire() { tour++; synth?.cancel(); parle = false; micro(mode !== 'manuel'); }
 
 function dire(t) {
     taire();
     dernier = t;
-    M._markDirty();                    // le texte reste affiché même sans synthèse vocale
+    render();
     if (!synth || !window.SpeechSynthesisUtterance) {
-        micro(mode !== 'manuel', false);   // activer le micro même si la synthèse vocale manque
+        micro(mode !== 'manuel', false);
         return;
     }
     const moi = tour;
-    const morceaux = t.replace(/\s+/g, ' ').match(/.{1,180}(?: |$)|.{1,180}/g) || [];
+    const morceaux = String(t).replace(/\s+/g, ' ').match(/.{1,180}(?: |$)|.{1,180}/g) || [];
     const voix = synth.getVoices().find((v) => v.lang.startsWith('fr') && v.localService);
-    parle = true; micro(true, true);   // pendant la parole, seuls « stop » et « tais-toi » passent
+    parle = true; micro(true, true);
     const fini = () => { if (moi === tour) { parle = false; micro(mode !== 'manuel'); } };
-    setTimeout(fini, 3000 + t.length * 90);     // filet si la synthèse ne signale jamais la fin
+    setTimeout(fini, 3000 + String(t).length * 90);
     morceaux.forEach((m, i) => {
         const u = new SpeechSynthesisUtterance(m);
         u.lang = 'fr-FR'; if (voix) u.voice = voix;
@@ -1010,10 +1552,10 @@ function choisirMode(m) {
         masquerPage(); courant.page = null;
         dire('Mode vocal activé. Dites « cherche », suivi de votre demande, ou « aide ».');
     }
-    M._markDirty();
+    render();
 }
 function cartesTriees() {
-    return courant.cartes.filter((c) => c.url).slice().sort((a, b) => (b.score || 0) - (a.score || 0));
+    return courant.cartes.filter((c) => c && c.url).slice().sort((a, b) => (b.score || 0) - (a.score || 0));
 }
 function lireCarte(i, complet = false) {
     const liste = cartesTriees();
@@ -1038,25 +1580,25 @@ function toutEffacer() {
     tabs.forEach((t) => LCrow.emit('close-tab', { tabId: t.id }));
     tabs = [nouvelOnglet()]; courant = tabs[0]; lu = -1;
     taire(); dernier = '';
-    LCrow.emit('purge-all', {});   // l'annonce vient de l'hôte, une fois l'effacement fait
-    M._markDirty();
+    LCrow.emit('purge-all', {});
+    render();
 }
 function annoncer(tab) {
     if (mode !== 'vocal' || tab !== courant) return;
     bip(660, 880); lu = -1;
-    const n = tab.cartes.filter((c) => c.etat === 'recu').length;
+    const n = tab.cartes.filter((c) => c && c.etat === 'recu').length;
     if (n) dire(`${n} résultats prêts. Dites « lis le premier résultat ».`);
     else dire(tab.message || 'Aucun résultat.');
 }
 function commande(brut) {
-    const t = brut.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[.!?,]/g, '').trim();
+    const t = String(brut).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[.!?,]/g, '').trim();
     if (mode === null) {
         if (/\b(manuel|manuellement|non)\b/.test(t)) choisirMode('manuel');
         else if (/\b(oui|vocale?)\b/.test(t)) choisirMode('vocal');
         return;
     }
     if (mode !== 'vocal') return;
-    const r = brut.trim().match(/^(?:re)?chercher?[\s,:.;…-]+(.+)/i);
+    const r = String(brut).trim().match(/^(?:re)?chercher?[\s,:.;…-]+(.+)/i);
     if (r) return chercher(r[1]);
     if (/efface tout|ferme et efface/.test(t)) return toutEffacer();
     if (/onglet/.test(t)) { creer(); lu = -1; return dire('Nouvel onglet ouvert.'); }
@@ -1072,95 +1614,334 @@ function commande(brut) {
     dire((t === 'aide' ? '' : 'Je n’ai pas compris. ') + 'Vous pouvez dire : cherche, lis, suivant, précédent, voir, répète, nouvel onglet, retour, ferme et efface tout, ou manuel.');
 }
 LCrow.listen('voix', ({ payload }) => {
-    const t = String(payload.texte || '');
+    const t = String(payload?.texte || '');
     if (!parle || /^(stop|tais-toi)\.?$/i.test(t.trim())) commande(t);
 });
 LCrow.listen('voix-etat', ({ payload }) => {
-    if (payload.dire) return dire(payload.message);
-    dernier = courant.message = payload.message; M._markDirty();
+    if (payload?.dire) return dire(payload.message);
+    dernier = courant.message = payload?.message || '';
+    render();
 });
 window.addEventListener?.('keydown', (e) => {
     if (mode === null && e.key.toLowerCase() === 'v') choisirMode('vocal');
     else if (e.key === 'Escape') { if (mode === null) choisirMode('manuel'); else taire(); }
 });
 
-// Écrans à très haut contraste
-const gros = (libelle, onTap) => M.GestureDetector({
-    cursor: 'pointer', onTap,
-    child: M.Container({
-        width: 220, height: 80, padding: M.EdgeInsets.all(26), decoration: rond('#FFD600', 12),
-        child: texte(libelle, 22, '#000000', 'bold')
-    })
-});
-const bienvenue = () => M.GestureDetector({
-    onTap: () => choisirMode('manuel'),      // toucher ailleurs que le bouton : mode manuel
-    child: M.Container({
-        color: '#000000',
-        child: M.Center({ child: M.Column({
-            gap: 20, mainAxisSize: 'min', crossAxisAlignment: 'center',
-            children: [
-                texte('Bienvenue', 40, '#FFFFFF', 'bold'),
-                texte('Voulez-vous la navigation vocale complète ?', 24, '#FFFFFF'),
-                gros('Activer la voix', () => choisirMode('vocal')),
-                texte('Touchez ailleurs pour continuer manuellement.', 20, '#FFFFFF')
-            ]
-        }) })
-    })
-});
-const ecranVocal = () => M.Container({
-    color: '#000000',
-    padding: M.EdgeInsets.all(20),
-    child: M.Column({
-        gap: 16, crossAxisAlignment: 'stretch',
-        children: [
-            texte('Mode vocal', 30, '#FFFFFF', 'bold'),
-            M.TextField({
-                key: 'vocal', height: 36, value: courant.saisie, placeholder: 'Ou tapez votre recherche, puis Entrée',
-                onChanged: (v) => { courant.saisie = v; }, onSubmitted: chercher
-            }),
-            M.Wrap({ spacing: 12, runSpacing: 12, children: [
-                gros('Lire', () => lireCarte(Math.max(lu, 0), true)),
-                gros('Suivant', () => lireCarte(lu + 1)),
-                gros('Précédent', () => lireCarte(lu - 1)),
-                gros('Voir la page', voirCourant),
-                gros('Nouvel onglet', () => { creer(); lu = -1; dire('Nouvel onglet ouvert.'); }),
-                gros('Retour', () => { retour(); dire('Retour aux résultats.'); }),
-                gros('Tout effacer', toutEffacer),
-                gros('Stop', taire),
-                gros('Mode manuel', () => choisirMode('manuel'))
-            ] }),
-            M.Expanded({ child: M.SingleChildScrollView({ key: 'dit', child: texte(dernier, 22, '#FFFFFF') }) })
-        ]
-    })
-});
+function buildSearchForm(placeholder, withSubmit = true) {
+    const form = el('form', 'search-form');
+    form.setAttribute('role', 'search');
+    const input = el('input', 'search-input');
+    input.type = 'search';
+    input.value = courant.saisie;
+    input.placeholder = placeholder;
+    input.setAttribute('aria-label', 'Recherche Nova');
+    input.addEventListener('input', () => { courant.saisie = input.value; });
+    form.appendChild(input);
 
-const classique = () => M.Theme({
-    data: M.ThemeData.dark({ surface: C.barre, border: C.bord, accent: C.cyan, text: C.texte, textMuted: C.discret }),
-    child: M.Container({
-        color: C.fond,
-        padding: new M.EdgeInsets(10, 20, 20, 20),
-        child: M.Column({
-            gap: 8,
-            crossAxisAlignment: 'stretch',
-            children: [
-                barreOnglets(),
-                courant.page ? barrePage() : M.TextField({
-                    key: 'saisie-' + courant.id,
-                    height: 36,
-                    value: courant.saisie,
-                    placeholder: 'Rechercher ou saisir une adresse, puis Entrée',
-                    onChanged: (v) => { courant.saisie = v; },
-                    onSubmitted: chercher
-                }),
-                !courant.page && courant.cartes.length ? barreFiltres() : null,
-                !courant.page && courant.message ? texte(courant.message, 13, C.ambre) : null,
-                courant.page ? null : M.Expanded({ child: courant.cartes.length ? resultats() : accueil() })
-            ].filter(Boolean)
-        })
-    })
-});
+    const clearBtn = el('button', 'search-icon-btn', '×');
+    clearBtn.type = 'button';
+    clearBtn.title = 'Effacer';
+    clearBtn.style.fontSize = '18px';
+    clearBtn.style.display = courant.saisie ? 'inline-flex' : 'none';
+    input.addEventListener('input', () => {
+        clearBtn.style.display = input.value ? 'inline-flex' : 'none';
+    });
+    clearBtn.addEventListener('click', () => {
+        courant.saisie = '';
+        input.value = '';
+        clearBtn.style.display = 'none';
+        input.focus();
+    });
+    form.appendChild(clearBtn);
 
-M.runApp(() => (mode === null ? bienvenue() : mode === 'vocal' ? ecranVocal() : classique()));
+    const micBtn = el('button', 'search-icon-btn', '🎙');
+    micBtn.type = 'button';
+    micBtn.title = 'Mode vocal';
+    micBtn.addEventListener('click', () => choisirMode('vocal'));
+    form.appendChild(micBtn);
+
+    if (withSubmit) {
+        const sub = el('button', 'search-submit', 'Rechercher');
+        sub.type = 'submit';
+        form.appendChild(sub);
+    }
+    form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        chercher(input.value);
+    });
+    return { form, input };
+}
+
+function buildTabsBar() {
+    const bar = el('div', 'tabs');
+    tabs.forEach((t) => {
+        const item = el('div', 'tab' + (t === courant ? ' actif' : ''));
+        const titre = el('button', 'tab-titre', court(t.title, 22));
+        titre.type = 'button';
+        titre.addEventListener('click', () => choisir(t));
+        const x = el('button', 'tab-fermer', '×');
+        x.type = 'button';
+        x.title = 'Fermer';
+        x.addEventListener('click', () => fermer(t));
+        item.append(titre, x);
+        bar.appendChild(item);
+    });
+    const plus = el('button', 'tab-action', '+');
+    plus.type = 'button';
+    plus.title = 'Nouvel onglet';
+    plus.addEventListener('click', creer);
+    bar.appendChild(plus);
+    bar.appendChild(el('div', 'tabs-spacer'));
+    const vocal = el('button', 'tab-action', 'Mode vocal');
+    vocal.type = 'button';
+    vocal.addEventListener('click', () => choisirMode('vocal'));
+    const effacer = el('button', 'tab-action', 'Tout effacer');
+    effacer.type = 'button';
+    effacer.addEventListener('click', toutEffacer);
+    bar.append(vocal, effacer);
+    return bar;
+}
+
+function buildResultItem(c) {
+    const dom = domaine(c.url) || 'web';
+    const card = el('article', 'res');
+    const head = el('div', 'res-head');
+    head.appendChild(el('span', 'badge-dom', dom[0] || 'N'));
+    const meta = el('div', 'res-meta');
+    meta.appendChild(el('div', 'res-dom', dom));
+    meta.appendChild(el('div', 'res-chemin', cheminPropre(c.url)));
+    head.appendChild(meta);
+    card.appendChild(head);
+    card.appendChild(el('h3', 'res-titre', c.titre || dom));
+    if (c.apercu) {
+        const p = el('p', 'res-extrait');
+        texteSurligne(p, court(c.apercu, 260), courant.saisie);
+        card.appendChild(p);
+    } else if (c.raison) {
+        card.appendChild(el('p', 'res-extrait', c.raison));
+    }
+    card.addEventListener('click', () => ouvrirPage(courant, c.url));
+    return card;
+}
+
+function renderBienvenue() {
+    const wrap = el('div', 'vocal-full vocal-center');
+    wrap.appendChild(el('h1', '', 'Bienvenue'));
+    wrap.appendChild(el('p', '', 'Voulez-vous la navigation vocale complète ?'));
+    const btn = el('button', 'btn-jaune', 'Activer la voix');
+    btn.type = 'button';
+    btn.addEventListener('click', (e) => { e.stopPropagation(); choisirMode('vocal'); });
+    wrap.appendChild(btn);
+    wrap.appendChild(el('p', '', 'Touchez ailleurs pour continuer manuellement.'));
+    wrap.addEventListener('click', () => choisirMode('manuel'));
+    root.replaceChildren(wrap);
+}
+
+function renderVocal() {
+    const wrap = el('div', 'vocal-full');
+    wrap.appendChild(el('h1', '', 'Mode vocal'));
+    const input = el('input', 'vocal-input');
+    input.type = 'search';
+    input.value = courant.saisie;
+    input.placeholder = 'Ou tapez votre recherche, puis Entrée';
+    input.addEventListener('input', () => { courant.saisie = input.value; });
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') chercher(input.value); });
+    wrap.appendChild(input);
+    const grid = el('div', 'vocal-grid');
+    [
+        ['Lire', () => lireCarte(Math.max(lu, 0), true)],
+        ['Suivant', () => lireCarte(lu + 1)],
+        ['Précédent', () => lireCarte(lu - 1)],
+        ['Voir la page', voirCourant],
+        ['Nouvel onglet', () => { creer(); lu = -1; dire('Nouvel onglet ouvert.'); }],
+        ['Retour', () => { retour(); dire('Retour aux résultats.'); }],
+        ['Tout effacer', toutEffacer],
+        ['Stop', taire],
+        ['Mode manuel', () => choisirMode('manuel')]
+    ].forEach(([label, fn]) => {
+        const b = el('button', 'btn-jaune', label);
+        b.type = 'button';
+        b.addEventListener('click', fn);
+        grid.appendChild(b);
+    });
+    wrap.appendChild(grid);
+    wrap.appendChild(el('div', 'vocal-dit', dernier));
+    root.replaceChildren(wrap);
+}
+
+function renderClassique() {
+    const actif = document.activeElement;
+    const garderFocus = actif && actif.classList && actif.classList.contains('search-input');
+    const pos = garderFocus ? actif.selectionStart : null;
+
+    const nodes = [buildTabsBar()];
+
+    if (courant.page) {
+        const pb = el('div', 'page-bar');
+        const ret = el('button', 'btn-retour', '← Résultats');
+        ret.type = 'button';
+        ret.addEventListener('click', retour);
+        const urlSpan = el('span', 'page-url' + (courant.message ? ' msg' : ''), courant.message || courant.page);
+        const clear = el('button', 'tab-action', 'Tout effacer');
+        clear.type = 'button';
+        clear.addEventListener('click', toutEffacer);
+        pb.append(ret, urlSpan, clear);
+        nodes.push(pb);
+        root.replaceChildren(...nodes);
+        return;
+    }
+
+    if (!courant.cartes.length && !courant.message) {
+        const acc = el('main', 'accueil');
+        acc.appendChild(logoSvg(88));
+        acc.appendChild(el('h1', '', 'Nova'));
+        acc.appendChild(el('p', 'sous', 'Recherche web rapide et locale'));
+        const { form, input } = buildSearchForm('Rechercher ou saisir une adresse…', true);
+        acc.appendChild(form);
+        const r = el('div', 'raccourcis');
+        RACCOURCIS.forEach((nom) => {
+            const b = el('button', 'raccourci', nom);
+            b.type = 'button';
+            b.addEventListener('click', () => chercher(nom));
+            r.appendChild(b);
+        });
+        acc.appendChild(r);
+        nodes.push(acc);
+        root.replaceChildren(...nodes);
+        if (garderFocus) {
+            input.focus();
+            if (pos !== null) try { input.setSelectionRange(pos, pos); } catch (e) {}
+        }
+        return;
+    }
+
+    const header = el('header', 'header-recherche');
+    const hl = el('div', 'header-ligne');
+    const brand = el('button', 'brand-mini');
+    brand.type = 'button';
+    brand.append(logoSvg(30), document.createTextNode('Nova'));
+    brand.addEventListener('click', () => {
+        courant.cartes = [];
+        courant.message = '';
+        courant.saisie = '';
+        courant.title = 'Nouvel onglet';
+        render();
+    });
+    const { form, input } = buildSearchForm('Rechercher…', true);
+    hl.append(brand, form);
+    header.appendChild(hl);
+
+    const fl = el('div', 'filtres-ligne');
+    const filtres = el('div', 'filtres');
+    FILTRES.forEach((f) => {
+        const b = el('button', 'filtre' + (courant.filtre === f ? ' actif' : ''), f);
+        b.type = 'button';
+        b.addEventListener('click', () => { courant.filtre = f; render(); });
+        filtres.appendChild(b);
+    });
+    fl.appendChild(filtres);
+    if (courant.saisie) fl.appendChild(el('span', 'url-locale', urlLocale(courant.saisie)));
+    header.appendChild(fl);
+    nodes.push(header);
+
+    const wrap = el('main', 'resultats-wrap');
+    if (courant.message) wrap.appendChild(el('p', 'msg-haut', courant.message));
+
+    const liste = filtrees();
+    const recues = liste.filter((c) => c.etat === 'recu');
+    const squelettes = liste.some((c) => c.etat === 'squelette');
+    const vedette = recues[0] || null;
+    const panelSource = recues.find((c) => imageValide(c.image)) || vedette;
+
+    if (!liste.length) {
+        wrap.appendChild(el('div', 'vide', courant.cartes.length ? `Aucun résultat dans « ${courant.filtre} ».` : 'Aucun résultat.'));
+    } else if (squelettes && !recues.length && !liste.some((c) => c.etat === 'acces_direct')) {
+        const col = el('div', 'grille seule');
+        const box = el('div', 'liste');
+        for (let i = 0; i < 4; i++) {
+            const sk = el('div', 'skel-card');
+            [160, 320, 480, 390].forEach((w) => {
+                const line = el('div', 'skel');
+                line.style.width = w + 'px';
+                line.style.maxWidth = '100%';
+                sk.appendChild(line);
+            });
+            box.appendChild(sk);
+        }
+        col.appendChild(box);
+        wrap.appendChild(col);
+    } else {
+        const afficherPanel = !!panelSource && liste.length >= 2;
+        const grille = el('div', 'grille' + (afficherPanel ? '' : ' seule'));
+        const colG = el('div');
+
+        if (vedette && vedette.apercu) {
+            const ap = el('section', 'apercu-card');
+            ap.appendChild(el('p', 'apercu-label', 'Aperçu'));
+            const p = el('p', 'apercu-texte');
+            texteSurligne(p, court(vedette.apercu, 320), courant.saisie);
+            ap.appendChild(p);
+            const src = el('div', 'apercu-source');
+            src.appendChild(el('span', 'badge-dom', (domaine(vedette.url)[0] || 'N')));
+            src.appendChild(el('span', '', vedette.titre + ' · ' + domaine(vedette.url)));
+            src.appendChild(el('span', 'apercu-lien', 'Ouvrir →'));
+            ap.appendChild(src);
+            ap.addEventListener('click', () => ouvrirPage(courant, vedette.url));
+            colG.appendChild(ap);
+        }
+
+        const listEl = el('div', 'liste');
+        const restantes = liste.filter((c) => c.etat !== 'squelette');
+        restantes.forEach((c) => {
+            if (!c.url) return;
+            listEl.appendChild(buildResultItem(c));
+        });
+        colG.appendChild(listEl);
+        grille.appendChild(colG);
+
+        if (afficherPanel && panelSource) {
+            const aside = el('aside', 'panel-droit');
+            if (imageValide(panelSource.image)) {
+                const img = document.createElement('img');
+                img.className = 'panel-img';
+                img.src = panelSource.image;
+                img.alt = panelSource.titre || '';
+                img.setAttribute('referrerpolicy', 'no-referrer');
+                img.addEventListener('error', () => img.remove());
+                aside.appendChild(img);
+            }
+            const body = el('div', 'panel-body');
+            body.appendChild(el('p', 'panel-dom', domaine(panelSource.url)));
+            body.appendChild(el('h2', 'panel-titre', panelSource.titre || domaine(panelSource.url)));
+            if (panelSource.apercu) {
+                body.appendChild(el('p', 'panel-texte', court(panelSource.apercu, 280)));
+            }
+            const btn = el('button', 'panel-btn', 'Ouvrir la page');
+            btn.type = 'button';
+            body.appendChild(btn);
+            aside.appendChild(body);
+            aside.addEventListener('click', () => ouvrirPage(courant, panelSource.url));
+            grille.appendChild(aside);
+        }
+
+        wrap.appendChild(grille);
+    }
+
+    nodes.push(wrap);
+    root.replaceChildren(...nodes);
+    if (garderFocus) {
+        input.focus();
+        if (pos !== null) try { input.setSelectionRange(pos, pos); } catch (e) {}
+    }
+}
+
+function render() {
+    if (mode === null) renderBienvenue();
+    else if (mode === 'vocal') renderVocal();
+    else renderClassique();
+}
+
+render();
 if (mode === null) dire(QUESTION);
 else if (mode === 'vocal') dire('Mode vocal actif.');
 "####;
@@ -1537,48 +2318,84 @@ fn nettoyer_extrait_api(html: &str) -> String {
     decode.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-async fn chercher_natif(
-    onglet_faible: std::sync::Weak<Mutex<Onglet>>,
+fn extraire_pages_mediawiki(
+    val: &Value,
+    base_url: &str,
+    score_base: u8,
     requete: &str,
-) -> Vec<Value> {
-    let (jeton, reseau, budget) = {
-        let Some(o) = onglet_faible.upgrade() else {
-            return Vec::new();
-        };
-        let mut garde = o.lock().unwrap_or_else(|e| e.into_inner());
-        let Ok(reseau) = garde.reseau() else {
-            return Vec::new();
-        };
-        (garde.nouvelle_recherche(), reseau, garde.budget())
-    };
-    let sources = robot1_resolver::sources_natives(requete);
-    let mut cartes: Vec<Value> = Vec::new();
-    let mut vus: Vec<String> = Vec::new();
+    vus: &mut Vec<String>,
+    sortie: &mut Vec<(u8, Value)>,
+) {
+    let req_norm = robot1_resolver::normaliser_mot(requete.trim());
+    let termes: Vec<String> = req_norm
+        .split_whitespace()
+        .filter(|m| m.chars().count() >= 2)
+        .map(String::from)
+        .collect();
 
-    for (idx_src, (api_url, base_url, score_base)) in sources.into_iter().enumerate() {
-        if jeton.est_annulee() || cartes.len() >= 5 {
-            break;
+    let bonus_titre = |titre: &str| -> u8 {
+        let t = robot1_resolver::normaliser_mot(titre.trim());
+        if !req_norm.is_empty() && t == req_norm {
+            45
+        } else if !req_norm.is_empty() && t.starts_with(&req_norm) {
+            28
+        } else if !termes.is_empty() && termes.iter().all(|m| t.contains(m.as_str())) {
+            22
+        } else {
+            0
         }
-        if idx_src > 0 && cartes.len() >= 3 {
-            break;
-        }
-        let doc = match reseau
-            .recuperer(&api_url, net_guard::Genre::Json, &jeton, &budget)
-            .await
-        {
-            net_guard::Statut::Recu(d) => d,
-            _ => continue,
-        };
-        let Ok(val) = serde_json::from_str::<Value>(&doc.texte) else {
-            continue;
-        };
-        let Some(items) = val["query"]["search"].as_array() else {
-            continue;
-        };
-        for (idx_item, it) in items.iter().enumerate() {
-            if cartes.len() >= 5 {
-                break;
+    };
+
+    if let Some(pages_obj) = val["query"]["pages"].as_object() {
+        let mut pages: Vec<&Value> = pages_obj.values().collect();
+        pages.sort_by_key(|p| p["index"].as_u64().unwrap_or(99));
+        for (idx, p) in pages.iter().enumerate() {
+            let titre = p["title"].as_str().unwrap_or("").trim();
+            if titre.is_empty() {
+                continue;
             }
+            let url = p["canonicalurl"]
+                .as_str()
+                .or_else(|| p["fullurl"].as_str())
+                .map(String::from)
+                .unwrap_or_else(|| {
+                    format!("{base_url}{}", robot1_resolver::encoder(&titre.replace(' ', "_")))
+                });
+            if vus.contains(&url) {
+                continue;
+            }
+            vus.push(url.clone());
+            let extrait = nettoyer_extrait_api(p["extract"].as_str().unwrap_or(""));
+            let apercu = if extrait.is_empty() {
+                format!("Consulter « {titre} ».")
+            } else {
+                engine_bridge::extrait_pertinent(&extrait, requete, 260)
+            };
+            let image = p["thumbnail"]["source"].as_str().unwrap_or("");
+            let score = score_base
+                .saturating_sub((idx as u8) * 3)
+                .saturating_add(bonus_titre(titre))
+                .min(99);
+            sortie.push((
+                score,
+                json!({
+                    "type": "carte",
+                    "etat": "recu",
+                    "url": url,
+                    "titre": titre,
+                    "apercu": apercu,
+                    "texte": extrait,
+                    "image": image,
+                    "score": score,
+                    "incomplet": false,
+                }),
+            ));
+        }
+        return;
+    }
+
+    if let Some(items) = val["query"]["search"].as_array() {
+        for (idx, it) in items.iter().enumerate() {
             let titre = it["title"].as_str().unwrap_or("").trim();
             if titre.is_empty() {
                 continue;
@@ -1591,26 +2408,141 @@ async fn chercher_natif(
             vus.push(url.clone());
             let extrait = nettoyer_extrait_api(it["snippet"].as_str().unwrap_or(""));
             let apercu = if extrait.is_empty() {
-                "Article encyclopédique prêt à être ouvert.".to_string()
+                format!("Consulter « {titre} ».")
             } else {
-                engine_bridge::extrait_pertinent(&extrait, requete, 220)
+                engine_bridge::extrait_pertinent(&extrait, requete, 260)
             };
-            let score = score_base.saturating_sub((idx_item as u8) * 3);
-            let id = cartes.len();
-            cartes.push(json!({
-                "type": "carte",
-                "id": id,
-                "etat": "recu",
-                "url": url,
-                "titre": titre,
-                "apercu": apercu,
-                "texte": extrait,
-                "score": score,
-                "incomplet": false,
-            }));
+            let score = score_base
+                .saturating_sub((idx as u8) * 3)
+                .saturating_add(bonus_titre(titre))
+                .min(99);
+            sortie.push((
+                score,
+                json!({
+                    "type": "carte",
+                    "etat": "recu",
+                    "url": url,
+                    "titre": titre,
+                    "apercu": apercu,
+                    "texte": extrait,
+                    "image": "",
+                    "score": score,
+                    "incomplet": false,
+                }),
+            ));
+        }
+        return;
+    }
+
+    // Format Wikidata wbsearchentities
+    if let Some(items) = val["search"].as_array() {
+        for (idx, it) in items.iter().enumerate() {
+            let titre = it["label"].as_str().unwrap_or("").trim();
+            let desc = it["description"].as_str().unwrap_or("").trim();
+            let url = it["concepturi"]
+                .as_str()
+                .or_else(|| it["url"].as_str())
+                .map(|u| {
+                    if u.starts_with("//") {
+                        format!("https:{u}")
+                    } else {
+                        u.replace("http://", "https://")
+                    }
+                })
+                .unwrap_or_default();
+            if titre.is_empty() || url.is_empty() || vus.contains(&url) {
+                continue;
+            }
+            vus.push(url.clone());
+            let apercu = if desc.is_empty() {
+                format!("Fiche d’information sur « {titre} ».")
+            } else {
+                desc.to_string()
+            };
+            let score = score_base
+                .saturating_sub((idx as u8) * 3)
+                .saturating_add(bonus_titre(titre))
+                .min(99);
+            sortie.push((
+                score,
+                json!({
+                    "type": "carte",
+                    "etat": "recu",
+                    "url": url,
+                    "titre": titre,
+                    "apercu": apercu,
+                    "texte": apercu,
+                    "image": "",
+                    "score": score,
+                    "incomplet": false,
+                }),
+            ));
         }
     }
-    cartes
+}
+
+async fn chercher_natif(
+    onglet_faible: std::sync::Weak<Mutex<Onglet>>,
+    requete: &str,
+) -> Vec<Value> {
+    let (jeton, reseau, budget) = {
+        let Some(o) = onglet_faible.upgrade() else {
+            return Vec::new();
+        };
+        let mut garde = o.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(reseau) = garde.reseau() else {
+            eprintln!("[Nova] Impossible d'initialiser le client réseau");
+            return Vec::new();
+        };
+        (garde.nouvelle_recherche(), reseau, garde.budget())
+    };
+    let sources = robot1_resolver::sources_natives(requete);
+    let mut bruts: Vec<(u8, Value)> = Vec::new();
+    let mut vus: Vec<String> = Vec::new();
+
+    for (idx_src, (api_url, base_url, score_base)) in sources.into_iter().enumerate() {
+        if jeton.est_annulee() {
+            break;
+        }
+        // Toujours consulter Wikipedia FR + EN pour éviter les absences de fiches (ex. « Satoru Gojo »).
+        if idx_src >= 2 && bruts.len() >= 6 {
+            break;
+        }
+        let doc = match reseau
+            .recuperer(&api_url, net_guard::Genre::Json, &jeton, &budget)
+            .await
+        {
+            net_guard::Statut::Recu(d) => d,
+            net_guard::Statut::DirectLinkOnly(u) => {
+                eprintln!("[Nova] Source refusée : {u}");
+                continue;
+            }
+            net_guard::Statut::Filtree(r) => {
+                eprintln!("[Nova] Source filtrée ({r}) : {api_url}");
+                continue;
+            }
+            net_guard::Statut::Echec(e) => {
+                eprintln!("[Nova] Source en échec ({e}) : {api_url}");
+                continue;
+            }
+            net_guard::Statut::Annulee => break,
+        };
+        let Ok(val) = serde_json::from_str::<Value>(&doc.texte) else {
+            continue;
+        };
+        extraire_pages_mediawiki(&val, base_url, score_base, requete, &mut vus, &mut bruts);
+    }
+
+    bruts.sort_by(|a, b| b.0.cmp(&a.0));
+    bruts.truncate(8);
+    bruts
+        .into_iter()
+        .enumerate()
+        .map(|(id, (_, mut v))| {
+            v["id"] = id.into();
+            v
+        })
+        .collect()
 }
 
 fn chercher(proxy: EventLoopProxy<UserEvent>, demande: &Value) {
@@ -1652,9 +2584,9 @@ fn chercher(proxy: EventLoopProxy<UserEvent>, demande: &Value) {
         envoyer(json!({ "type": "cibles", "urls": ["", "", ""] }));
         runtime().spawn(async move {
             let mut recoltees = chercher_natif(onglet_faible, &requete).await;
-            if recoltees.len() < 5 {
+            if recoltees.len() < 8 {
                 for u in cibles {
-                    if recoltees.len() >= 5 {
+                    if recoltees.len() >= 8 {
                         break;
                     }
                     if recoltees.iter().any(|c| c["url"].as_str() == Some(u.as_str())) {
@@ -3604,7 +4536,7 @@ definition,dico|80|https://fr.wiktionary.org/w/index.php?search={q}";
         out
     }
 
-    /// Sources publiques interrogées directement par Nova.
+    /// Sources publiques interrogées directement par Nova (extraits + vignettes).
     pub fn sources_natives(saisie: &str) -> Vec<(String, &'static str, u8)> {
         let saisie = saisie.trim();
         if saisie.is_empty() {
@@ -3613,19 +4545,24 @@ definition,dico|80|https://fr.wiktionary.org/w/index.php?search={q}";
         let q = encoder(saisie);
         vec![
             (
-                format!("https://fr.wikipedia.org/w/api.php?action=query&list=search&srsearch={q}&srlimit=5&utf8=1&format=json"),
+                format!("https://fr.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch={q}&gsrlimit=5&prop=extracts|pageimages|info&exintro=1&explaintext=1&exchars=300&piprop=thumbnail&pithumbsize=320&inprop=url&format=json"),
                 "https://fr.wikipedia.org/wiki/",
-                85,
+                56,
             ),
             (
-                format!("https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={q}&srlimit=3&utf8=1&format=json"),
+                format!("https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch={q}&gsrlimit=4&prop=extracts|pageimages|info&exintro=1&explaintext=1&exchars=300&piprop=thumbnail&pithumbsize=320&inprop=url&format=json"),
                 "https://en.wikipedia.org/wiki/",
-                72,
+                50,
             ),
             (
-                format!("https://fr.wiktionary.org/w/api.php?action=query&list=search&srsearch={q}&srlimit=2&utf8=1&format=json"),
+                format!("https://fr.wiktionary.org/w/api.php?action=query&generator=search&gsrsearch={q}&gsrlimit=3&prop=extracts|info&exintro=1&explaintext=1&exchars=260&inprop=url&format=json"),
                 "https://fr.wiktionary.org/wiki/",
-                68,
+                48,
+            ),
+            (
+                format!("https://www.wikidata.org/w/api.php?action=wbsearchentities&search={q}&language=fr&limit=3&format=json"),
+                "https://www.wikidata.org/entity/",
+                42,
             ),
         ]
     }
@@ -4286,7 +5223,13 @@ pub mod net_guard {
                 };
                 *dernier = Some(Instant::now());
 
-                let reponse = match self.client.get(url.as_str()).send().await {
+                let mut requete = self.client.get(url.as_str());
+                if genre == Genre::Json {
+                    requete = requete
+                        .header("User-Agent", "NovaBrowser/1.0 (local search; zero-server)")
+                        .header("Accept", "application/json");
+                }
+                let reponse = match requete.send().await {
                     Ok(r) => r,
                     Err(e) => return Statut::Echec(e.to_string()),
                 };

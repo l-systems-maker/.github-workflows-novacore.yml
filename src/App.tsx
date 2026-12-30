@@ -13,6 +13,7 @@ import {
   Resolution,
   chercherSourcesNatives,
   resoudreRequete,
+  sansAccents,
 } from './resolver';
 
 const FICHIER_SOURCE = '/assets/aistudio/navcore_f11f01a9.rs';
@@ -97,6 +98,56 @@ function LogoNova({ size = 56 }: { size?: number }) {
   );
 }
 
+function cheminPropre(url: string): string {
+  try {
+    const u = new URL(url);
+    const h = u.hostname.replace(/^www\./, '');
+    const parts = decodeURIComponent(u.pathname)
+      .replace(/_/g, ' ')
+      .split('/')
+      .filter(Boolean)
+      .slice(0, 3);
+    return parts.length ? `${h} › ${parts.join(' › ')}` : h;
+  } catch {
+    return url;
+  }
+}
+
+function TexteSurligne({ texte, requete }: { texte: string; requete: string }) {
+  const brut = texte || '';
+  const termes = Array.from(
+    new Set(
+      sansAccents(requete)
+        .split(/\s+/)
+        .map((m) => m.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
+        .filter((m) => m.length >= 2),
+    ),
+  );
+  const norm = sansAccents(brut);
+  if (!termes.length || norm.length !== brut.length) return <>{brut}</>;
+  const echappes = termes.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  let regex: RegExp;
+  try {
+    regex = new RegExp(`(${echappes.join('|')})`, 'gi');
+  } catch {
+    return <>{brut}</>;
+  }
+  const morceaux: React.ReactNode[] = [];
+  let idx = 0;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(norm)) !== null) {
+    if (m.index > idx) morceaux.push(brut.slice(idx, m.index));
+    morceaux.push(
+      <strong key={m.index} className="font-semibold text-white">
+        {brut.slice(m.index, m.index + m[0].length)}
+      </strong>,
+    );
+    idx = m.index + m[0].length;
+  }
+  if (idx < brut.length) morceaux.push(brut.slice(idx));
+  return <>{morceaux}</>;
+}
+
 export default function App() {
   const [saisie, setSaisie] = useState('');
   const [resolution, setResolution] = useState<Resolution>({
@@ -142,7 +193,7 @@ export default function App() {
           if (reqId !== reqIdRef.current) return;
           const fusion = [...natives];
           for (const c of res.cibles) {
-            if (fusion.length >= 5) break;
+            if (fusion.length >= 8) break;
             if (!fusion.some((f) => f.url === c.url)) {
               fusion.push({ ...c, id: fusion.length });
             }
@@ -429,6 +480,15 @@ export default function App() {
                     <span className="min-w-0 flex-1 truncate font-mono text-xs text-[#38BDF8]">
                       {pageWeb.url}
                     </span>
+                    <a
+                      href={pageWeb.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#38BDF8] px-3 text-xs font-semibold text-[#070B14] whitespace-nowrap shrink-0 hover:bg-[#7DD3FC]"
+                    >
+                      Ouvrir
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    </a>
                     <button
                       type="button"
                       onClick={toutEffacer}
@@ -437,7 +497,7 @@ export default function App() {
                       Tout effacer
                     </button>
                   </div>
-                  <div className="px-6 py-12 text-center">
+                  <div className="px-6 py-10 text-center">
                     <p className="text-base font-semibold text-[#F8FAFC]">
                       {pageWeb.url}
                     </p>
@@ -448,8 +508,14 @@ export default function App() {
                   Lance une recherche ci-dessus ou clique un raccourci.
                 </div>
               ) : chargement ? (
-                <div className="rounded-xl border border-[#24304A] bg-[#111827] px-6 py-12 text-center text-sm text-[#94A3B8]">
-                  Recherche en cours…
+                <div className="space-y-6">
+                  {[0, 1, 2, 3].map((i) => (
+                    <div key={i} className="space-y-2.5">
+                      <div className="h-3 w-40 animate-pulse rounded bg-[#161E31]" />
+                      <div className="h-5 w-72 max-w-full animate-pulse rounded bg-[#1E2942]" />
+                      <div className="h-3.5 w-full max-w-xl animate-pulse rounded bg-[#161E31]" />
+                    </div>
+                  ))}
                 </div>
               ) : !ciblesFiltrees.length ? (
                 <div className="rounded-xl border border-[#24304A] bg-[#111827] px-6 py-12 text-center text-sm text-[#94A3B8]">
@@ -457,99 +523,132 @@ export default function App() {
                     ? `Aucun résultat dans « ${filtre} ».`
                     : 'Aucun résultat.'}
                 </div>
-              ) : (
-                <div className="space-y-5">
-                  {/* Ligne vedette façon aperçu + fiche source à droite aux couleurs Nova */}
-                  {ciblesFiltrees[0] && (
-                    <div
-                      className={
-                        ciblesFiltrees.length >= 2
-                          ? 'grid gap-4 lg:grid-cols-[1fr_300px]'
-                          : ''
-                      }
-                    >
+              ) : (() => {
+                const vedette = ciblesFiltrees[0];
+                const panelSource =
+                  ciblesFiltrees.find((c) => Boolean(c.image)) || vedette;
+                const afficherPanel = ciblesFiltrees.length >= 2;
+                return (
+                  <div
+                    className={
+                      afficherPanel
+                        ? 'grid items-start gap-7 lg:grid-cols-[minmax(0,1fr)_320px]'
+                        : 'max-w-[740px]'
+                    }
+                  >
+                    <div className="min-w-0 space-y-6">
+                      {/* Bloc Aperçu aux couleurs Nova */}
                       <article
                         onClick={() =>
-                          setPageWeb({ url: ciblesFiltrees[0].url, ephemere: false })
+                          setPageWeb({ url: vedette.url, ephemere: false })
                         }
-                        className="cursor-pointer rounded-xl border border-[#38BDF8]/50 bg-[#161E31] p-6 transition-colors hover:border-[#38BDF8] hover:bg-[#1E2942]"
+                        className="cursor-pointer rounded-2xl border border-[#38BDF8]/40 border-l-[3px] border-l-[#38BDF8] bg-[#161E31] p-5 transition-colors hover:border-[#38BDF8] hover:bg-[#1E2942]"
                       >
                         <p className="text-xs font-semibold text-[#38BDF8]">
                           Aperçu
                         </p>
-                        <h3 className="mt-2 font-display text-xl font-bold text-[#F8FAFC]">
-                          {ciblesFiltrees[0].titre}
-                        </h3>
-                        <p className="mt-1 truncate font-mono text-xs text-[#38BDF8]">
-                          {ciblesFiltrees[0].url}
+                        <p className="mt-2 text-[15px] leading-relaxed text-[#F8FAFC]">
+                          <TexteSurligne
+                            texte={vedette.apercu}
+                            requete={resolution.requete}
+                          />
                         </p>
-                        <p className="mt-3 text-sm leading-relaxed text-[#CBD5E1]">
-                          {ciblesFiltrees[0].apercu}
-                        </p>
-                        <div className="mt-4 flex items-center justify-between gap-3 text-xs text-[#94A3B8]">
-                          <span>{ciblesFiltrees[0].domaine}</span>
-                          <span className="inline-flex items-center gap-1.5 font-medium text-[#38BDF8]">
+                        <div className="mt-3 flex items-center gap-2.5 text-xs text-[#94A3B8]">
+                          <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[#24304A] bg-[#111827] text-[11px] font-bold uppercase text-[#38BDF8]">
+                            {(vedette.domaine || 'N')[0]}
+                          </span>
+                          <span className="truncate">
+                            {vedette.titre} · {vedette.domaine}
+                          </span>
+                          <span className="ml-auto inline-flex shrink-0 items-center gap-1 font-medium text-[#38BDF8]">
                             Ouvrir
                             <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                           </span>
                         </div>
                       </article>
 
-                      {ciblesFiltrees[1] && (
-                        <article
-                          onClick={() =>
-                            setPageWeb({ url: ciblesFiltrees[1].url, ephemere: false })
-                          }
-                          className="cursor-pointer rounded-xl border border-[#24304A] bg-[#111827] p-5 transition-colors hover:border-[#38BDF8] hover:bg-[#161E31]"
-                        >
-                          <p className="text-xs text-[#94A3B8]">
-                            {ciblesFiltrees[1].domaine}
-                          </p>
-                          <h3 className="mt-1.5 font-display text-base font-semibold text-[#F8FAFC]">
-                            {ciblesFiltrees[1].titre}
-                          </h3>
-                          <p className="mt-1 truncate font-mono text-xs text-[#38BDF8]">
-                            {ciblesFiltrees[1].url}
-                          </p>
-                          <p className="mt-2.5 line-clamp-4 text-sm leading-relaxed text-[#94A3B8]">
-                            {ciblesFiltrees[1].apercu}
-                          </p>
-                        </article>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Autres résultats */}
-                  {ciblesFiltrees.slice(2).length > 0 && (
-                    <div className="divide-y divide-[#24304A] overflow-hidden rounded-xl border border-[#24304A] bg-[#111827]">
-                      {ciblesFiltrees.slice(2).map((c) => (
-                        <article
-                          key={c.id}
-                          onClick={() => setPageWeb({ url: c.url, ephemere: false })}
-                          className="flex cursor-pointer flex-col gap-3 px-6 py-5 transition-colors hover:bg-[#161E31] sm:flex-row sm:items-center sm:justify-between"
-                        >
-                          <div className="min-w-0">
-                            <p className="text-xs text-[#94A3B8]">{c.domaine}</p>
-                            <h3 className="mt-1 font-display text-lg font-semibold text-[#F8FAFC]">
+                      {/* Liste de résultats façon moteur de recherche */}
+                      <div className="space-y-6">
+                        {ciblesFiltrees.map((c) => (
+                          <article
+                            key={c.id}
+                            onClick={() =>
+                              setPageWeb({ url: c.url, ephemere: false })
+                            }
+                            className="group cursor-pointer"
+                          >
+                            <div className="flex items-center gap-2.5">
+                              <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[#24304A] bg-[#161E31] text-[11px] font-bold uppercase text-[#38BDF8]">
+                                {(c.domaine || 'N')[0]}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="text-xs font-medium leading-tight text-[#CBD5E1]">
+                                  {c.domaine}
+                                </p>
+                                <p className="truncate text-[11px] text-[#94A3B8]">
+                                  {cheminPropre(c.url)}
+                                </p>
+                              </div>
+                            </div>
+                            <h3 className="mt-1.5 font-display text-lg font-semibold leading-snug text-[#38BDF8] group-hover:text-[#7DD3FC] group-hover:underline">
                               {c.titre}
                             </h3>
-                            <p className="mt-0.5 truncate font-mono text-xs text-[#38BDF8]">
-                              {c.url}
+                            <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[#CBD5E1]">
+                              <TexteSurligne
+                                texte={c.apercu}
+                                requete={resolution.requete}
+                              />
                             </p>
-                            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#94A3B8]">
-                              {c.apercu}
-                            </p>
-                          </div>
-                          <span className="inline-flex h-10 shrink-0 items-center gap-2 self-start rounded-lg border border-[#24304A] px-4 text-sm font-medium text-[#F8FAFC] whitespace-nowrap sm:self-center">
-                            Ouvrir
-                            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                          </span>
-                        </article>
-                      ))}
+                          </article>
+                        ))}
+                      </div>
                     </div>
-                  )}
-                </div>
-              )}
+
+                    {/* Fiche latérale droite avec image si disponible */}
+                    {afficherPanel && (
+                      <aside
+                        onClick={() =>
+                          setPageWeb({ url: panelSource.url, ephemere: false })
+                        }
+                        className="cursor-pointer overflow-hidden rounded-2xl border border-[#24304A] bg-[#111827] transition-colors hover:border-[#38BDF8] lg:sticky lg:top-24"
+                      >
+                        {panelSource.image && (
+                          <img
+                            src={panelSource.image}
+                            alt={panelSource.titre}
+                            referrerPolicy="no-referrer"
+                            className="max-h-56 w-full border-b border-[#24304A] bg-[#161E31] object-cover"
+                            onError={(e) => {
+                              e.currentTarget.style.display = 'none';
+                            }}
+                          />
+                        )}
+                        <div className="p-5">
+                          <p className="text-xs text-[#94A3B8]">
+                            {panelSource.domaine}
+                          </p>
+                          <h3 className="mt-1 font-display text-lg font-bold leading-snug text-[#F8FAFC]">
+                            {panelSource.titre}
+                          </h3>
+                          <p className="mt-2 line-clamp-5 text-sm leading-relaxed text-[#CBD5E1]">
+                            {panelSource.apercu}
+                          </p>
+                          <a
+                            href={panelSource.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="mt-4 inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-[#38BDF8]/45 bg-[#161E31] text-sm font-semibold text-[#38BDF8] transition-colors hover:border-[#38BDF8] hover:bg-[#1E2942] hover:text-[#F8FAFC]"
+                          >
+                            Ouvrir la page
+                            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                          </a>
+                        </div>
+                      </aside>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           </div>
         </section>
@@ -716,7 +815,7 @@ export default function App() {
 
       <footer className="border-t border-[#24304A]/80 py-8">
         <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-4 px-6 text-sm text-[#94A3B8]">
-          <span>Nova · Fichier source unique novacore.rs (708 Kio)</span>
+          <span>Nova · Fichier source unique novacore.rs (738 Kio)</span>
           <a
             href={FICHIER_SOURCE}
             download="novacore.rs"
