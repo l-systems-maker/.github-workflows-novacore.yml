@@ -1,0 +1,6 @@
+{
+  "name": "Nova",
+  "description": "Aperçu interactif du moteur de recherche Novacore et téléchargement du fichier source novacore.rs.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

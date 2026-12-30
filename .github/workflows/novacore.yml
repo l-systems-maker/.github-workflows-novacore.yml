@@ -1,0 +1,70 @@
+name: Novacore bureau
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SOURCE: public/assets/aistudio/navcore_f11f01a9.rs
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libayatana-appindicator3-dev libdbus-1-dev libasound2-dev cmake clang libclang-dev nasm
+
+      - if: runner.os == 'Windows'
+        uses: ilammy/setup-nasm@v1
+
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          choco install cmake llvm -y --no-progress
+          if [ -d "/c/Program Files/LLVM/bin" ]; then
+            echo "LIBCLANG_PATH=C:/Program Files/LLVM/bin" >> "$GITHUB_ENV"
+          fi
+
+      - if: runner.os == 'macOS'
+        run: brew install cmake nasm
+
+      - if: runner.os == 'Linux'
+        shell: bash
+        run: bash "$SOURCE" --test
+
+      - shell: bash
+        run: bash "$SOURCE" --build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: novacore-${{ runner.os }}
+          path: public/assets/aistudio/.novacore/target/release/novacore*
+          include-hidden-files: true
+          if-no-files-found: error
+
+  mobile-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - run: |
+          sed -n 's/^\/\/N| \{0,1\}//p' "$SOURCE" > mobile.mjs
+          node --check mobile.mjs
