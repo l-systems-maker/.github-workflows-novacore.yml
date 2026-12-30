@@ -14,10 +14,9 @@ export interface Resolution {
   requete: string;
   cibles: CibleResolue[];
   repliUrl: string | null;
-  typeResolution: 'directe' | 'regles' | 'repli_webview';
+  typeResolution: 'directe' | 'regles' | 'recherche_native';
 }
 
-const MOTEUR_WEB_DEFAUT = 'https://search.brave.com/search?q={q}';
 const SEUIL = 70;
 
 const REGLES: Array<{
@@ -27,21 +26,21 @@ const REGLES: Array<{
   nom: string;
   apercu: string;
 }> = [
-  { cles: ['amazon'], score: 92, modele: 'https://www.amazon.fr/s?k={q}', nom: 'Amazon', apercu: 'Catalogue produits et recherche marchande directe.' },
-  { cles: ['wiki', 'wikipedia'], score: 92, modele: 'https://fr.wikipedia.org/w/index.php?search={q}', nom: 'Wikipédia', apercu: 'Articles encyclopédiques en français extraits en mémoire vive.' },
-  { cles: ['youtube', 'yt'], score: 92, modele: 'https://www.youtube.com/results?search_query={q}', nom: 'YouTube', apercu: 'Recherche directe de vidéos sans traqueurs.' },
-  { cles: ['github'], score: 92, modele: 'https://github.com/search?q={q}', nom: 'GitHub', apercu: 'Dépôts open source, code et documentation technique.' },
-  { cles: ['gitlab'], score: 90, modele: 'https://gitlab.com/search?search={q}', nom: 'GitLab', apercu: 'Projets et dépôts Git hébergés sur GitLab.' },
-  { cles: ['crate', 'crates'], score: 88, modele: 'https://crates.io/search?q={q}', nom: 'crates.io', apercu: 'Bibliothèques et paquets de l’écosystème Rust.' },
-  { cles: ['docs', 'docsrs'], score: 88, modele: 'https://docs.rs/releases/search?query={q}', nom: 'docs.rs', apercu: 'Documentation technique des crates Rust.' },
-  { cles: ['mdn'], score: 90, modele: 'https://developer.mozilla.org/fr/search?q={q}', nom: 'MDN Web Docs', apercu: 'Référence HTML, CSS et JavaScript en français.' },
-  { cles: ['stackoverflow'], score: 90, modele: 'https://stackoverflow.com/search?q={q}', nom: 'Stack Overflow', apercu: 'Questions et réponses de programmation.' },
-  { cles: ['pypi'], score: 88, modele: 'https://pypi.org/search/?q={q}', nom: 'PyPI', apercu: 'Paquets et modules Python.' },
+  { cles: ['amazon'], score: 92, modele: 'https://www.amazon.fr/s?k={q}', nom: 'Amazon', apercu: 'Catalogue et produits.' },
+  { cles: ['wiki', 'wikipedia'], score: 92, modele: 'https://fr.wikipedia.org/w/index.php?search={q}', nom: 'Wikipédia', apercu: 'Encyclopédie en français.' },
+  { cles: ['youtube', 'yt'], score: 92, modele: 'https://www.youtube.com/results?search_query={q}', nom: 'YouTube', apercu: 'Vidéos.' },
+  { cles: ['github'], score: 92, modele: 'https://github.com/search?q={q}', nom: 'GitHub', apercu: 'Dépôts et code.' },
+  { cles: ['gitlab'], score: 90, modele: 'https://gitlab.com/search?search={q}', nom: 'GitLab', apercu: 'Dépôts Git.' },
+  { cles: ['crate', 'crates'], score: 88, modele: 'https://crates.io/search?q={q}', nom: 'crates.io', apercu: 'Paquets Rust.' },
+  { cles: ['docs', 'docsrs'], score: 88, modele: 'https://docs.rs/releases/search?query={q}', nom: 'docs.rs', apercu: 'Documentation Rust.' },
+  { cles: ['mdn'], score: 90, modele: 'https://developer.mozilla.org/fr/search?q={q}', nom: 'MDN Web Docs', apercu: 'Référence web.' },
+  { cles: ['stackoverflow'], score: 90, modele: 'https://stackoverflow.com/search?q={q}', nom: 'Stack Overflow', apercu: 'Questions et réponses.' },
+  { cles: ['pypi'], score: 88, modele: 'https://pypi.org/search/?q={q}', nom: 'PyPI', apercu: 'Paquets Python.' },
   { cles: ['npm'], score: 88, modele: 'https://www.npmjs.com/search?q={q}', nom: 'npm', apercu: 'Paquets JavaScript et TypeScript.' },
-  { cles: ['reddit'], score: 88, modele: 'https://www.reddit.com/search/?q={q}', nom: 'Reddit', apercu: 'Discussions communautaires et retours d’expérience.' },
-  { cles: ['ebay'], score: 90, modele: 'https://www.ebay.fr/sch/i.html?_nkw={q}', nom: 'eBay', apercu: 'Annonces et objets d’occasion.' },
-  { cles: ['maps', 'carte', 'itineraire'], score: 78, modele: 'https://www.openstreetmap.org/search?query={q}', nom: 'OpenStreetMap', apercu: 'Cartographie libre et recherche d’itinéraires.' },
-  { cles: ['definition', 'dico'], score: 80, modele: 'https://fr.wiktionary.org/w/index.php?search={q}', nom: 'Wiktionnaire', apercu: 'Définitions et étymologies en français.' },
+  { cles: ['reddit'], score: 88, modele: 'https://www.reddit.com/search/?q={q}', nom: 'Reddit', apercu: 'Discussions.' },
+  { cles: ['ebay'], score: 90, modele: 'https://www.ebay.fr/sch/i.html?_nkw={q}', nom: 'eBay', apercu: 'Annonces.' },
+  { cles: ['maps', 'carte', 'itineraire'], score: 78, modele: 'https://www.openstreetmap.org/search?query={q}', nom: 'OpenStreetMap', apercu: 'Cartes et itinéraires.' },
+  { cles: ['definition', 'dico'], score: 80, modele: 'https://fr.wiktionary.org/w/index.php?search={q}', nom: 'Wiktionnaire', apercu: 'Définitions.' },
 ];
 
 const MOTS_QUESTION = new Set([
@@ -141,7 +140,7 @@ function urlDirecte(s: string): string | null {
 export function resoudreRequete(saisie: string): Resolution {
   const propre = saisie.trim().slice(0, 512);
   if (!propre) {
-    return { requete: '', cibles: [], repliUrl: null, typeResolution: 'repli_webview' };
+    return { requete: '', cibles: [], repliUrl: null, typeResolution: 'recherche_native' };
   }
 
   const directe = urlDirecte(propre);
@@ -166,7 +165,7 @@ export function resoudreRequete(saisie: string): Resolution {
   }
 
   const mots = propre.split(/\s+/);
-  const bas = mots.map(sansAccents);
+  const bas = mots.map((m) => sansAccents(m).replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''));
   const estQuestion = propre.endsWith('?') || bas.some((m) => MOTS_QUESTION.has(m));
 
   const trouvees: Array<{
@@ -197,12 +196,12 @@ export function resoudreRequete(saisie: string): Resolution {
 
   trouvees.sort((a, b) => b.score - a.score);
   const limite = trouvees.slice(0, 5);
-  const repli = !limite.length || limite[0].score < SEUIL;
+  const rechercheNative = !limite.length || limite[0].score < SEUIL;
 
   return {
     requete: propre,
-    typeResolution: repli ? 'repli_webview' : 'regles',
-    repliUrl: repli ? MOTEUR_WEB_DEFAUT.replace('{q}', encodeURIComponent(propre)) : null,
+    typeResolution: rechercheNative ? 'recherche_native' : 'regles',
+    repliUrl: null,
     cibles: limite.map((c, id) => ({
       id,
       url: c.url,
@@ -213,4 +212,76 @@ export function resoudreRequete(saisie: string): Resolution {
       categorie: classifierUrl(c.url),
     })),
   };
+}
+
+function nettoyerExtrait(html: string): string {
+  return html
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&quot;/g, '"')
+    .replace(/&#0?39;|&#x27;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export async function chercherSourcesNatives(saisie: string): Promise<CibleResolue[]> {
+  const propre = saisie.trim();
+  if (!propre) return [];
+  const q = encodeURIComponent(propre);
+  const sources = [
+    {
+      api: `https://fr.wikipedia.org/w/api.php?action=query&list=search&srsearch=${q}&srlimit=5&utf8=1&format=json&origin=*`,
+      base: 'https://fr.wikipedia.org/wiki/',
+      scoreBase: 85,
+    },
+    {
+      api: `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${q}&srlimit=3&utf8=1&format=json&origin=*`,
+      base: 'https://en.wikipedia.org/wiki/',
+      scoreBase: 72,
+    },
+    {
+      api: `https://fr.wiktionary.org/w/api.php?action=query&list=search&srsearch=${q}&srlimit=2&utf8=1&format=json&origin=*`,
+      base: 'https://fr.wiktionary.org/wiki/',
+      scoreBase: 68,
+    },
+  ];
+  const resultats: CibleResolue[] = [];
+  const vus = new Set<string>();
+
+  for (let i = 0; i < sources.length; i++) {
+    if (i > 0 && resultats.length >= 3) break;
+    if (resultats.length >= 5) break;
+    const src = sources[i];
+    try {
+      const r = await fetch(src.api);
+      if (!r.ok) continue;
+      const data = await r.json();
+      const items: Array<{ title?: string; snippet?: string }> = data?.query?.search || [];
+      for (let j = 0; j < items.length && resultats.length < 5; j++) {
+        const titre = String(items[j]?.title || '').trim();
+        if (!titre) continue;
+        const url = `${src.base}${encodeURIComponent(titre.replace(/ /g, '_'))}`;
+        if (vus.has(url)) continue;
+        vus.add(url);
+        const apercu =
+          nettoyerExtrait(String(items[j]?.snippet || '')) ||
+          'Article encyclopédique prêt à être ouvert.';
+        resultats.push({
+          id: resultats.length,
+          url,
+          domaine: extraireDomaine(url),
+          titre,
+          apercu,
+          score: Math.max(10, src.scoreBase - j * 3),
+          categorie: classifierUrl(url),
+        });
+      }
+    } catch {
+      // Source temporairement inaccessible : on passe à la suivante.
+    }
+  }
+  return resultats;
 }

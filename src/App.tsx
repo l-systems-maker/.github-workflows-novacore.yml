@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Download,
@@ -11,6 +11,7 @@ import {
 import {
   Categorie,
   Resolution,
+  chercherSourcesNatives,
   resoudreRequete,
 } from './resolver';
 
@@ -25,15 +26,15 @@ const AVANCEMENT_LIGNES: Array<{
   reste: string;
 }> = [
   {
-    titre: 'Résolution locale et sécurité réseau',
+    titre: 'Résolution et sécurité réseau',
     pct: 96,
-    fait: '15 règles sans accents, 30 mots-questions et validation URL/TLD identiques sur desktop, mobile et aperçu, repli WebView sans DuckDuckGo, filtrage SSRF, 52 traqueurs, décodage charset, nettoyage HTML et extraits centrés UTF-8 exacts.',
+    fait: 'Routage local, filtrage réseau, décodage de texte et nettoyage HTML.',
     reste: 'Exécuter cargo test sur une machine équipée de Rust.',
   },
   {
     titre: 'Interface bureau et mobile',
-    pct: 90,
-    fait: 'Barre d’onglets, repli WebView éphémère, coffre recréé proprement après purge, tri vocal cohérent, annonce vocale unique, boutons Tout effacer et Voir la page, WebView mobile incognito.',
+    pct: 92,
+    fait: 'Palette Nova, adresse locale nova://recherche, aperçu principal avec fiche latérale, onglets et WebView intégrée.',
     reste: 'Valider le rendu réel dans wry et sur Android / iOS.',
   },
   {
@@ -102,8 +103,10 @@ export default function App() {
     requete: '',
     cibles: [],
     repliUrl: null,
-    typeResolution: 'repli_webview',
+    typeResolution: 'recherche_native',
   });
+  const [chargement, setChargement] = useState(false);
+  const reqIdRef = useRef(0);
   const [filtre, setFiltre] = useState<Categorie>('Tous');
   const [pageWeb, setPageWeb] = useState<{ url: string; ephemere: boolean } | null>(null);
   const [modeVocal, setModeVocal] = useState(false);
@@ -118,26 +121,56 @@ export default function App() {
     );
   }, [resolution.cibles, filtre]);
 
+  const urlLocale = resolution.requete
+    ? `nova://recherche?q=${encodeURIComponent(resolution.requete)}`
+    : '';
+
   function lancerRecherche(texte: string) {
     const q = texte.trim();
     if (!q) return;
+    const reqId = ++reqIdRef.current;
     setSaisie(q);
     setFiltre('Tous');
     const res = resoudreRequete(q);
     setResolution(res);
     setPageWeb(null);
-    if (res.typeResolution === 'repli_webview' && res.repliUrl) {
-      setDernierDit(
-        `Aucune cible directe pour « ${q} ». Ouverture dans la WebView éphémère.`,
-      );
+    if (res.typeResolution === 'recherche_native') {
+      setChargement(true);
+      setDernierDit(`Recherche de « ${q} »…`);
+      chercherSourcesNatives(q)
+        .then((natives) => {
+          if (reqId !== reqIdRef.current) return;
+          const fusion = [...natives];
+          for (const c of res.cibles) {
+            if (fusion.length >= 5) break;
+            if (!fusion.some((f) => f.url === c.url)) {
+              fusion.push({ ...c, id: fusion.length });
+            }
+          }
+          setResolution({ ...res, cibles: fusion });
+          setChargement(false);
+          setDernierDit(
+            fusion.length
+              ? `${fusion.length} résultat${fusion.length > 1 ? 's' : ''} prêt${fusion.length > 1 ? 's' : ''}.`
+              : `Aucun résultat.`,
+          );
+        })
+        .catch(() => {
+          if (reqId !== reqIdRef.current) return;
+          setChargement(false);
+          setDernierDit('Aucun résultat.');
+        });
     } else {
+      setChargement(false);
       setDernierDit(
-        `${res.cibles.length} résultat${res.cibles.length > 1 ? 's' : ''} prêt${res.cibles.length > 1 ? 's' : ''} pour « ${q} ».`,
+        `${res.cibles.length} résultat${res.cibles.length > 1 ? 's' : ''} prêt${res.cibles.length > 1 ? 's' : ''}.`,
       );
     }
   }
 
   function toutEffacer() {
+    reqIdRef.current++;
+    setChargement(false);
     setSaisie('');
     setFiltre('Tous');
     setPageWeb(null);
@@ -145,9 +178,9 @@ export default function App() {
       requete: '',
       cibles: [],
       repliUrl: null,
-      typeResolution: 'repli_webview',
+      typeResolution: 'recherche_native',
     });
-    setDernierDit('Onglets, résultats et sessions effacés.');
+    setDernierDit('Session effacée.');
   }
 
   async function telechargerSource() {
@@ -350,26 +383,26 @@ export default function App() {
               </div>
             </div>
 
-            <p className="mt-8 text-xs tracking-wide text-[#94A3B8]">
-              15 règles directes · Repli WebView éphémère · Zéro compte · Zéro DuckDuckGo
-            </p>
+            <div className="mt-6" aria-hidden="true" />
           </div>
         </section>
 
-        {/* Aperçu live des résultats / repli WebView */}
+        {/* Résultats Nova */}
         <section
           id="resultats"
-          className="border-t border-[#24304A]/80 py-16 md:py-20"
+          className="border-t border-[#24304A]/80 py-14 md:py-16"
         >
-          <div className="mx-auto max-w-[960px] px-6">
-            <div className="flex flex-wrap items-end justify-between gap-4">
-              <div>
+          <div className="mx-auto max-w-[1040px] px-6">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="min-w-0">
                 <h2 className="font-display text-2xl font-bold tracking-tight text-[#F8FAFC]">
-                  Simulation en direct du routage local
+                  Résultats
                 </h2>
-                <p className="mt-1 text-sm text-[#94A3B8]">
-                  Essaie « github rust », « wikipedia.org » ou « météo ».
-                </p>
+                {urlLocale && !pageWeb && (
+                  <p className="mt-1 truncate font-mono text-xs text-[#38BDF8]">
+                    {urlLocale}
+                  </p>
+                )}
               </div>
               <button
                 type="button"
@@ -381,9 +414,9 @@ export default function App() {
               </button>
             </div>
 
-            <div className="mt-8 overflow-hidden rounded-xl border border-[#24304A] bg-[#111827]">
+            <div className="mt-6">
               {pageWeb ? (
-                <div>
+                <div className="overflow-hidden rounded-xl border border-[#24304A] bg-[#111827]">
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#24304A] bg-[#161E31] px-4 py-3">
                     <button
                       type="button"
@@ -391,10 +424,9 @@ export default function App() {
                       className="inline-flex h-9 items-center gap-2 rounded-md border border-[#38BDF8]/60 bg-[#111827] px-3 text-sm font-medium text-[#F8FAFC] whitespace-nowrap shrink-0 transition-colors hover:bg-[#1E2942]"
                     >
                       <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                      Retour aux résultats
+                      Résultats
                     </button>
                     <span className="min-w-0 flex-1 truncate font-mono text-xs text-[#38BDF8]">
-                      {pageWeb.ephemere ? 'WebView éphémère · ' : ''}
                       {pageWeb.url}
                     </span>
                     <button
@@ -407,89 +439,113 @@ export default function App() {
                   </div>
                   <div className="px-6 py-12 text-center">
                     <p className="text-base font-semibold text-[#F8FAFC]">
-                      {pageWeb.ephemere
-                        ? 'Repli ouvert dans la WebView incognito'
-                        : 'Page ouverte dans la WebView secondaire'}
-                    </p>
-                    <p className="mx-auto mt-2 max-w-lg text-sm leading-relaxed text-[#94A3B8]">
-                      {pageWeb.ephemere
-                        ? 'Dans l’application native, cette adresse se charge ici en mémoire uniquement (aucun cookie lu ni écrit dans le coffre).'
-                        : 'Dans l’application native, cette cible s’ouvre dans la vue visuelle isolée sous la barre supérieure.'}
+                      {pageWeb.url}
                     </p>
                   </div>
                 </div>
               ) : !resolution.requete ? (
-                <div className="px-6 py-12 text-center text-sm text-[#94A3B8]">
+                <div className="rounded-xl border border-[#24304A] bg-[#111827] px-6 py-12 text-center text-sm text-[#94A3B8]">
                   Lance une recherche ci-dessus ou clique un raccourci.
                 </div>
+              ) : chargement ? (
+                <div className="rounded-xl border border-[#24304A] bg-[#111827] px-6 py-12 text-center text-sm text-[#94A3B8]">
+                  Recherche en cours…
+                </div>
+              ) : !ciblesFiltrees.length ? (
+                <div className="rounded-xl border border-[#24304A] bg-[#111827] px-6 py-12 text-center text-sm text-[#94A3B8]">
+                  {resolution.cibles.length
+                    ? `Aucun résultat dans « ${filtre} ».`
+                    : 'Aucun résultat.'}
+                </div>
               ) : (
-                <div className="divide-y divide-[#24304A]">
-                  {ciblesFiltrees.map((c) => (
-                    <article
-                      key={c.id}
-                      className="flex flex-col gap-3 px-6 py-5 transition-colors hover:bg-[#161E31] sm:flex-row sm:items-center sm:justify-between"
+                <div className="space-y-5">
+                  {/* Ligne vedette façon aperçu + fiche source à droite aux couleurs Nova */}
+                  {ciblesFiltrees[0] && (
+                    <div
+                      className={
+                        ciblesFiltrees.length >= 2
+                          ? 'grid gap-4 lg:grid-cols-[1fr_300px]'
+                          : ''
+                      }
                     >
-                      <div className="min-w-0">
-                        <p className="text-xs text-[#94A3B8]">
-                          <span>{c.domaine}</span>
-                          <span aria-hidden="true"> · </span>
-                          <span>{c.categorie}</span>
-                          <span aria-hidden="true"> · </span>
-                          <span className="font-mono tabular-nums">
-                            score {c.score}/100
-                          </span>
-                          <span aria-hidden="true"> · </span>
-                          <span className="text-[#22C55E]">Extrait en RAM</span>
-                        </p>
-                        <h3 className="mt-1 font-display text-lg font-semibold text-[#F8FAFC]">
-                          {c.titre}
-                        </h3>
-                        <p className="mt-0.5 truncate font-mono text-xs text-[#38BDF8]">
-                          {c.url}
-                        </p>
-                        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#94A3B8]">
-                          {c.apercu}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setPageWeb({ url: c.url, ephemere: false })}
-                        className="inline-flex h-10 shrink-0 items-center gap-2 self-start rounded-lg border border-[#24304A] px-4 text-sm font-medium text-[#F8FAFC] whitespace-nowrap transition-colors hover:border-[#38BDF8] hover:text-[#38BDF8] sm:self-center"
+                      <article
+                        onClick={() =>
+                          setPageWeb({ url: ciblesFiltrees[0].url, ephemere: false })
+                        }
+                        className="cursor-pointer rounded-xl border border-[#38BDF8]/50 bg-[#161E31] p-6 transition-colors hover:border-[#38BDF8] hover:bg-[#1E2942]"
                       >
-                        Ouvrir
-                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    </article>
-                  ))}
-
-                  {resolution.typeResolution === 'repli_webview' && resolution.repliUrl && (
-                    <div className="flex flex-col gap-4 bg-[#161E31]/60 px-6 py-6 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="min-w-0">
-                        <p className="text-xs text-[#F59E0B]">
-                          Repli WebView éphémère · Sans DuckDuckGo
+                        <p className="text-xs font-semibold text-[#38BDF8]">
+                          Aperçu
                         </p>
-                        <h3 className="mt-1 font-display text-lg font-semibold text-[#F8FAFC]">
-                          Rechercher « {resolution.requete} » dans la WebView
+                        <h3 className="mt-2 font-display text-xl font-bold text-[#F8FAFC]">
+                          {ciblesFiltrees[0].titre}
                         </h3>
                         <p className="mt-1 truncate font-mono text-xs text-[#38BDF8]">
-                          {resolution.repliUrl}
+                          {ciblesFiltrees[0].url}
                         </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPageWeb({ url: resolution.repliUrl!, ephemere: true })
-                        }
-                        className="inline-flex h-10 shrink-0 items-center gap-2 self-start rounded-lg bg-[#38BDF8] px-4 text-sm font-semibold text-[#070B14] whitespace-nowrap transition-colors hover:bg-[#7DD3FC] sm:self-center"
-                      >
-                        Ouvrir dans la WebView
-                      </button>
+                        <p className="mt-3 text-sm leading-relaxed text-[#CBD5E1]">
+                          {ciblesFiltrees[0].apercu}
+                        </p>
+                        <div className="mt-4 flex items-center justify-between gap-3 text-xs text-[#94A3B8]">
+                          <span>{ciblesFiltrees[0].domaine}</span>
+                          <span className="inline-flex items-center gap-1.5 font-medium text-[#38BDF8]">
+                            Ouvrir
+                            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                          </span>
+                        </div>
+                      </article>
+
+                      {ciblesFiltrees[1] && (
+                        <article
+                          onClick={() =>
+                            setPageWeb({ url: ciblesFiltrees[1].url, ephemere: false })
+                          }
+                          className="cursor-pointer rounded-xl border border-[#24304A] bg-[#111827] p-5 transition-colors hover:border-[#38BDF8] hover:bg-[#161E31]"
+                        >
+                          <p className="text-xs text-[#94A3B8]">
+                            {ciblesFiltrees[1].domaine}
+                          </p>
+                          <h3 className="mt-1.5 font-display text-base font-semibold text-[#F8FAFC]">
+                            {ciblesFiltrees[1].titre}
+                          </h3>
+                          <p className="mt-1 truncate font-mono text-xs text-[#38BDF8]">
+                            {ciblesFiltrees[1].url}
+                          </p>
+                          <p className="mt-2.5 line-clamp-4 text-sm leading-relaxed text-[#94A3B8]">
+                            {ciblesFiltrees[1].apercu}
+                          </p>
+                        </article>
+                      )}
                     </div>
                   )}
 
-                  {!ciblesFiltrees.length && resolution.typeResolution !== 'repli_webview' && (
-                    <div className="px-6 py-10 text-center text-sm text-[#94A3B8]">
-                      Aucun résultat dans « {filtre} ». Reviens sur « Tous ».
+                  {/* Autres résultats */}
+                  {ciblesFiltrees.slice(2).length > 0 && (
+                    <div className="divide-y divide-[#24304A] overflow-hidden rounded-xl border border-[#24304A] bg-[#111827]">
+                      {ciblesFiltrees.slice(2).map((c) => (
+                        <article
+                          key={c.id}
+                          onClick={() => setPageWeb({ url: c.url, ephemere: false })}
+                          className="flex cursor-pointer flex-col gap-3 px-6 py-5 transition-colors hover:bg-[#161E31] sm:flex-row sm:items-center sm:justify-between"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs text-[#94A3B8]">{c.domaine}</p>
+                            <h3 className="mt-1 font-display text-lg font-semibold text-[#F8FAFC]">
+                              {c.titre}
+                            </h3>
+                            <p className="mt-0.5 truncate font-mono text-xs text-[#38BDF8]">
+                              {c.url}
+                            </p>
+                            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#94A3B8]">
+                              {c.apercu}
+                            </p>
+                          </div>
+                          <span className="inline-flex h-10 shrink-0 items-center gap-2 self-start rounded-lg border border-[#24304A] px-4 text-sm font-medium text-[#F8FAFC] whitespace-nowrap sm:self-center">
+                            Ouvrir
+                            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                          </span>
+                        </article>
+                      ))}
                     </div>
                   )}
                 </div>
@@ -595,7 +651,7 @@ export default function App() {
               Avancement réel du projet
             </h2>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#94A3B8]">
-              Architecture 100 % locale, sans serveur ni hébergement payant : tout tourne sur l’appareil de l’utilisateur (règles locales, extraction en RAM, voix Whisper hors ligne, coffre chiffré local et repli WebView incognito).
+              Architecture locale sans serveur : tout tourne directement sur l’appareil.
             </p>
 
             <div className="mt-10 grid gap-10 border-y border-[#24304A] py-8 sm:grid-cols-2">
@@ -660,7 +716,7 @@ export default function App() {
 
       <footer className="border-t border-[#24304A]/80 py-8">
         <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-4 px-6 text-sm text-[#94A3B8]">
-          <span>Nova · Fichier source unique novacore.rs (702 Kio)</span>
+          <span>Nova · Fichier source unique novacore.rs (708 Kio)</span>
           <a
             href={FICHIER_SOURCE}
             download="novacore.rs"

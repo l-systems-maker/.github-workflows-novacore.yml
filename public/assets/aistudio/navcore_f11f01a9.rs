@@ -119,7 +119,7 @@
 //N| } };
 //N| writeFileSync(`${dir}/app.json`, JSON.stringify(conf, null, 2));
 //N| console.log(`\nPrêt. Ensuite : cd ${dir} && npx expo run:android (ou run:ios sur un Mac)`);
-//A| // Hôte Android / iOS de Nova : règles locales, extraction en RAM et repli WebView incognito (sans DuckDuckGo).
+//A| // Hôte Android / iOS de Nova.
 //A| import React, { useRef, useState } from 'react';
 //A| import { Platform, StyleSheet, View } from 'react-native';
 //A| import { WebView } from 'react-native-webview';
@@ -132,7 +132,6 @@
 //A| import LiveAudioStream from '@fugood/react-native-audio-pcm-stream';
 //A| import { File, Paths } from 'expo-file-system';
 //A|
-//A| const MOTEUR_WEB_DEFAUT = 'https://search.brave.com/search?q={q}';
 //A| const SEUIL = 70;
 //A| const REGLES_MOBILE = [
 //A|   { cles: ['amazon'], score: 92, modele: 'https://www.amazon.fr/s?k={q}' },
@@ -205,7 +204,7 @@
 //A|   const directe = urlDirecte(s);
 //A|   if (directe) return { cibles: [directe], repliUrl: null };
 //A|   const mots = s.split(/\s+/);
-//A|   const bas = mots.map(sansAccents);
+//A|   const bas = mots.map((m) => sansAccents(m).replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''));
 //A|   const question = s.endsWith('?') || bas.some((m) => MOTS_QUESTION.has(m));
 //A|   const trouves = [];
 //A|   for (const r of REGLES_MOBILE) {
@@ -221,10 +220,8 @@
 //A|   }
 //A|   trouves.sort((a, b) => b.score - a.score);
 //A|   const cibles = trouves.slice(0, 5).map((c) => c.url);
-//A|   const repliUrl = !trouves.length || trouves[0].score < SEUIL
-//A|     ? MOTEUR_WEB_DEFAUT.replace('{q}', encodeURIComponent(s))
-//A|     : null;
-//A|   return { cibles, repliUrl };
+//A|   const rechercheNative = !trouves.length || trouves[0].score < SEUIL;
+//A|   return { cibles, repliUrl: null, rechercheNative };
 //A| }
 //A| const net = (h) => h
 //A|   .replace(/<(script|style|noscript|template|svg|nav|header|footer|aside|form)\b[\s\S]*?<\/\1>/gi, ' ')
@@ -459,18 +456,69 @@
 //A|     }
 //A|   });
 //A|
+//A|   async function chercherNativeMobile(query) {
+//A|     const q = encodeURIComponent(query.trim());
+//A|     const sources = [
+//A|       { api: `https://fr.wikipedia.org/w/api.php?action=query&list=search&srsearch=${q}&srlimit=5&utf8=1&format=json&origin=*`, base: 'https://fr.wikipedia.org/wiki/', scoreBase: 85 },
+//A|       { api: `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${q}&srlimit=3&utf8=1&format=json&origin=*`, base: 'https://en.wikipedia.org/wiki/', scoreBase: 72 },
+//A|       { api: `https://fr.wiktionary.org/w/api.php?action=query&list=search&srsearch=${q}&srlimit=2&utf8=1&format=json&origin=*`, base: 'https://fr.wiktionary.org/wiki/', scoreBase: 68 },
+//A|     ];
+//A|     const cartes = [];
+//A|     const vus = new Set();
+//A|     for (let i = 0; i < sources.length; i++) {
+//A|       if (i > 0 && cartes.length >= 3) break;
+//A|       if (cartes.length >= 5) break;
+//A|       const src = sources[i];
+//A|       const ctrl = new AbortController();
+//A|       const t = setTimeout(() => ctrl.abort(), 8000);
+//A|       try {
+//A|         const r = await fetch(src.api, { signal: ctrl.signal });
+//A|         if (!r.ok) continue;
+//A|         const data = await r.json();
+//A|         const items = data?.query?.search || [];
+//A|         for (let j = 0; j < items.length && cartes.length < 5; j++) {
+//A|           const it = items[j];
+//A|           const titre = String(it?.title || '').trim();
+//A|           if (!titre) continue;
+//A|           const url = src.base + encodeURIComponent(titre.replace(/ /g, '_'));
+//A|           if (vus.has(url)) continue;
+//A|           vus.add(url);
+//A|           const apercu = net(String(it?.snippet || ''));
+//A|           cartes.push({
+//A|             etat: 'recu',
+//A|             url,
+//A|             titre,
+//A|             apercu,
+//A|             texte: apercu,
+//A|             score: Math.max(10, src.scoreBase - j * 3),
+//A|             incomplet: false,
+//A|           });
+//A|         }
+//A|       } catch (e) {
+//A|       } finally {
+//A|         clearTimeout(t);
+//A|       }
+//A|     }
+//A|     return cartes;
+//A|   }
+//A|
 //A|   async function chercher({ tabId, query, seq }) {
 //A|     const envoyer = (m) => emettre('search-result', { tabId, seq, ...m });
 //A|     try {
-//A|       const { cibles, repliUrl } = resoudreMobile(query);
+//A|       const { cibles, rechercheNative } = resoudreMobile(query);
+//A|       if (rechercheNative) {
+//A|         const cartes = await chercherNativeMobile(query);
+//A|         const urls = cartes.map((c) => c.url);
+//A|         envoyer({ type: 'cibles', urls });
+//A|         cartes.forEach((c, id) => envoyer({ type: 'carte', id, ...c }));
+//A|         envoyer({ type: 'fin', erreur: cartes.length ? null : 'Aucun résultat.' });
+//A|         return;
+//A|       }
 //A|       envoyer({ type: 'cibles', urls: cibles });
 //A|       await Promise.all(cibles.map(async (url, id) => envoyer({ type: 'carte', id, url, ...(await lire(url, query)) })));
-//A|       if (repliUrl) {
-//A|         envoyer({ type: 'repli-webview', url: repliUrl, query });
-//A|       }
 //A|       envoyer({ type: 'fin' });
 //A|     } catch (e) {
-//A|       envoyer({ type: 'fin', erreur: 'Recherche impossible. Vérifie la connexion.' });
+//A|       envoyer({ type: 'fin', erreur: 'Aucun résultat.' });
 //A|     }
 //A|   }
 //A|
@@ -684,7 +732,6 @@ function chercher(texte) {
     courant.saisie = query;
     courant.filtre = 'Tous';
     courant.message = '';
-    courant.repli = null;
     courant.cartes = [squelette(), squelette(), squelette()]; // avant toute réponse
     LCrow.emit('search', { tabId: courant.id, query, seq });
     if (mode === 'vocal') { bip(440); dire('Recherche de ' + query + '.'); }
@@ -698,17 +745,9 @@ LCrow.listen('search-result', ({ payload: m }) => {
         tab.cartes = m.urls.map(squelette);
     } else if (m.type === 'carte') {
         tab.cartes[m.id] = m;
-    } else if (m.type === 'repli-webview') {
-        tab.repli = m.url;
-        if (tab === courant && m.url) {
-            tab.message = 'Aucune cible directe : ouverture dans la WebView.';
-            if (mode !== 'vocal') {
-                ouvrirPage(tab, m.url, true);
-            }
-        }
-    } else {                                 // 'fin' : aucun squelette ne reste
+    } else if (m.type === 'fin') {           // 'fin' : aucun squelette ne reste
         tab.cartes = tab.cartes.map((c) => (c.etat === 'squelette' ? { ...c, etat: 'indisponible' } : c));
-        if (!tab.repli && !tab.cartes.length) {
+        if (!tab.cartes.length) {
             tab.message = m.erreur || 'Aucun résultat.';
         } else if (m.erreur) {
             tab.message = m.erreur;
@@ -782,11 +821,11 @@ const barrePage = () =>
             gap: 10,
             crossAxisAlignment: 'center',
             children: [
-                bouton('← Retour aux résultats', 176, retour, true),
+                bouton('← Résultats', 120, retour, true),
                 M.Expanded({
                     child: courant.message
                         ? texte(court(courant.message, 80), 12, C.ambre)
-                        : texte((courant.pageEphemere ? 'WebView éphémère · ' : '') + court(courant.page, 72), 12, C.cyan)
+                        : texte(court(courant.page, 78), 12, C.cyan)
                 }),
                 bouton('Tout effacer', 96, toutEffacer)
             ]
@@ -818,7 +857,6 @@ const accueil = () => M.Center({
         children: [
             logo(120),
             texte('Nova', 34, C.texte, 'bold'),
-            texte('Mode éphémère : résultats en RAM, zéro serveur Nova', 13, C.discret),
             M.Wrap({
                 spacing: 10, runSpacing: 10, alignment: 'center',
                 children: RACCOURCIS.map((nom) => bouton(nom, 150, () => chercher(nom)))
@@ -827,12 +865,13 @@ const accueil = () => M.Center({
     })
 });
 
-// ---- Filtres : tri en mémoire, sans nouvelle requête
+// ---- Filtres et URL locale
 const FILTRES = ['Tous', 'Web', 'Vidéos', 'Code'];
 const VIDEOS = ['youtube.com', 'youtu.be', 'vimeo.com', 'dailymotion.com', 'twitch.tv', 'tiktok.com'];
 const CODE = ['github.com', 'gitlab.com', 'stackoverflow.com', 'stackexchange.com', 'npmjs.com',
               'crates.io', 'docs.rs', 'pypi.org', 'developer.mozilla.org'];
 const domaine = (url) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
+const urlLocale = (q) => (q ? 'nova://recherche?q=' + encodeURIComponent(q) : '');
 const genre = (url) => {
     const h = domaine(url);
     const dans = (liste) => liste.some((d) => h === d || h.endsWith('.' + d));
@@ -844,44 +883,35 @@ const filtrees = () => courant.cartes
     .sort((a, b) => (b.score || 0) - (a.score || 0));
 const barreFiltres = () => M.Row({
     gap: 8,
+    crossAxisAlignment: 'center',
     children: [
         ...FILTRES.map((f) =>
             bouton(f, 80, () => { courant.filtre = f; M._markDirty(); }, courant.filtre === f)),
-        courant.repli ? bouton('Ouvrir dans la WebView', 176, () => ouvrirPage(courant, courant.repli, true)) : null
+        courant.saisie
+            ? M.Expanded({ child: texte(court(urlLocale(courant.saisie), 52), 12, C.cyan) })
+            : null
     ].filter(Boolean)
 });
 
-// ---- Cartes
+// ---- Cartes (couleurs Nova : aperçu principal, fiche source latérale et liste)
 let survol = null;
-const badge = (libelle, couleur) => M.Container({
-    width: 130, height: 22, padding: M.EdgeInsets.all(4), decoration: rond(C.fond, 11, couleur),
-    child: texte(libelle, 11, couleur, 'bold')
-});
 
-function carte(c, vedette = false) {
-    const etat = c.etat === 'recu' ? badge('Extrait en RAM', C.vert)
-        : c.etat === 'acces_direct' ? badge('Ouverture directe', C.ambre)
-        : c.etat === 'indisponible' ? badge('Indisponible', C.discret) : null;
-    const entete = c.url ? M.Row({
-        gap: 8, crossAxisAlignment: 'center',
-        children: [M.Expanded({ child: texte(domaine(c.url) || court(c.url, 50), 12, C.discret) }), etat].filter(Boolean)
-    }) : null;
+function carte(c, vedette = false, fiche = false) {
+    const entete = c.url ? texte(domaine(c.url) || court(c.url, 50), 12, C.discret) : null;
     let lignes;
     if (c.etat === 'squelette') {
-        lignes = [barre(220), barre(420), barre(340)];
+        lignes = [barre(200), barre(fiche ? 220 : 420), barre(fiche ? 170 : 320)];
     } else if (c.etat === 'recu') {
         lignes = [
             vedette ? texte('Aperçu', 12, C.cyan, 'bold') : null,
-            texte(court(c.titre || c.url, 80), vedette ? 20 : 16, C.texte, 'bold'),
-            texte(court(c.url, 90), 12, C.cyan),
-            texte(c.apercu, vedette ? 14 : 13, vedette ? '#CBD5E1' : C.discret),
-            c.incomplet ? texte('Contenu incomplet', 12, C.ambre) : null
+            texte(court(c.titre || c.url, fiche ? 54 : 84), vedette ? 20 : 16, C.texte, 'bold'),
+            texte(court(c.url, fiche ? 44 : 88), 12, C.cyan),
+            c.apercu ? texte(court(c.apercu, fiche ? 180 : vedette ? 320 : 220), vedette ? 14 : 13, vedette ? '#CBD5E1' : C.discret) : null
         ];
     } else {
         lignes = [
-            texte(c.etat === 'acces_direct' ? 'Accès direct' : 'Aperçu indisponible', 15, C.texte, 'bold'),
-            texte(court(c.url, 90), 12, C.cyan),
-            c.raison ? texte(court(c.raison, 100), 12, C.discret) : null
+            texte(court(c.url, 88), 14, C.cyan, 'bold'),
+            c.raison ? texte(court(c.raison, 96), 12, C.discret) : null
         ];
     }
     const actif = !!c.url && survol === c.url;
@@ -906,10 +936,27 @@ function carte(c, vedette = false) {
 function resultats() {
     const liste = filtrees();
     const vedette = liste.find((c) => c.etat === 'recu');
-    const enfants = vedette
-        ? [carte(vedette, true), ...liste.filter((c) => c !== vedette).map((c) => carte(c))]
-        : liste.map((c) => carte(c));
-    if (!enfants.length) enfants.push(texte(`Aucun résultat dans « ${courant.filtre} ». Reviens sur « Tous ».`, 13, C.discret));
+    const enfants = [];
+    if (vedette) {
+        const reste = liste.filter((c) => c !== vedette);
+        const fiche = reste[0];
+        if (fiche) {
+            enfants.push(M.Row({
+                gap: 12,
+                crossAxisAlignment: 'start',
+                children: [
+                    M.Expanded({ child: carte(vedette, true, false) }),
+                    M.Container({ width: 290, child: carte(fiche, false, true) })
+                ]
+            }));
+            for (const c of reste.slice(1)) enfants.push(carte(c));
+        } else {
+            enfants.push(carte(vedette, true, false));
+        }
+    } else {
+        for (const c of liste) enfants.push(carte(c));
+    }
+    if (!enfants.length) enfants.push(texte(`Aucun résultat dans « ${courant.filtre} ».`, 13, C.discret));
     return M.SingleChildScrollView({
         key: 'resultats-' + courant.id + '-' + courant.filtre,
         child: M.Column({ gap: 12, crossAxisAlignment: 'stretch', children: enfants })
@@ -970,21 +1017,21 @@ function cartesTriees() {
 }
 function lireCarte(i, complet = false) {
     const liste = cartesTriees();
-    if (!liste.length) return dire(courant.repli ? 'Aucune cible directe. Dites « voir » pour ouvrir la recherche dans la vue visuelle.' : 'Aucun résultat à lire pour le moment.');
+    if (!liste.length) return dire('Aucun résultat à lire pour le moment.');
     lu = Math.max(0, Math.min(i, liste.length - 1));
     const c = liste[lu];
     const debut = `Résultat ${lu + 1} sur ${liste.length}, ${domaine(c.url)}. `;
     if (c.etat === 'squelette') return dire(debut + 'Il charge encore.');
-    if (c.etat !== 'recu') return dire(debut + 'Son texte n’est pas disponible. Dites « voir » pour l’ouvrir en mode visuel.');
-    const suite = c.incomplet ? ' Le texte est incomplet. Dites « voir » pour la vue visuelle.' : '';
+    if (c.etat !== 'recu') return dire(debut + 'Dites « voir » pour ouvrir la page.');
+    const suite = c.incomplet ? ' Dites « voir » pour ouvrir la page.' : '';
     dire(debut + (c.titre || '') + '. ' + (complet ? c.texte || c.apercu : c.apercu) + suite);
 }
 function voirCourant() {
     const liste = cartesTriees();
-    const cible = lu >= 0 && liste[lu] ? liste[lu].url : liste[0]?.url || courant.repli;
+    const cible = lu >= 0 && liste[lu] ? liste[lu].url : liste[0]?.url;
     if (!cible) return dire('Aucune page à ouvrir.');
     choisirMode('manuel');
-    ouvrirPage(courant, cible, cible === courant.repli);
+    ouvrirPage(courant, cible, false);
 }
 function toutEffacer() {
     masquerPage();
@@ -999,8 +1046,7 @@ function annoncer(tab) {
     bip(660, 880); lu = -1;
     const n = tab.cartes.filter((c) => c.etat === 'recu').length;
     if (n) dire(`${n} résultats prêts. Dites « lis le premier résultat ».`);
-    else if (tab.repli) dire('Aucune cible directe. Dites « voir » pour ouvrir la vue visuelle.');
-    else dire(tab.message || 'Aucun texte à lire.');
+    else dire(tab.message || 'Aucun résultat.');
 }
 function commande(brut) {
     const t = brut.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[.!?,]/g, '').trim();
@@ -1010,7 +1056,7 @@ function commande(brut) {
         return;
     }
     if (mode !== 'vocal') return;
-    const r = brut.trim().match(/^(?:cherche|recherche)r?\s+(.+)/i);
+    const r = brut.trim().match(/^(?:re)?chercher?[\s,:.;…-]+(.+)/i);
     if (r) return chercher(r[1]);
     if (/efface tout|ferme et efface/.test(t)) return toutEffacer();
     if (/onglet/.test(t)) { creer(); lu = -1; return dire('Nouvel onglet ouvert.'); }
@@ -1106,9 +1152,9 @@ const classique = () => M.Theme({
                     onChanged: (v) => { courant.saisie = v; },
                     onSubmitted: chercher
                 }),
-                !courant.page && (courant.cartes.length || courant.repli) ? barreFiltres() : null,
+                !courant.page && courant.cartes.length ? barreFiltres() : null,
                 !courant.page && courant.message ? texte(courant.message, 13, C.ambre) : null,
-                courant.page ? null : M.Expanded({ child: courant.cartes.length || courant.repli ? resultats() : accueil() })
+                courant.page ? null : M.Expanded({ child: courant.cartes.length ? resultats() : accueil() })
             ].filter(Boolean)
         })
     })
@@ -1352,9 +1398,9 @@ fn ecouter(proxy: &EventLoopProxy<UserEvent>, ordres: Receiver<(bool, bool)>) ->
 // ============================================================================
 
 mod dolphin {
-//! Recherche : reçoit « search » de l'interface, interroge navcore et renvoie
-//! « search-result » au fil de l'eau ; se replie sur la WebView éphémère au lieu de DuckDuckGo.
+//! Recherche : reçoit « search » de l'interface et renvoie les résultats à Nova.
 use crate::engine_bridge;
+use crate::net_guard;
 use crate::recherche::{self, Evenement, Issue};
 use crate::robot1_resolver;
 use crate::tab_session::{AutorisationVisuelle, Onglet};
@@ -1465,6 +1511,108 @@ fn ouvrir_url(proxy: &EventLoopProxy<UserEvent>, demande: &Value, ephemere: bool
     });
 }
 
+fn nettoyer_extrait_api(html: &str) -> String {
+    let mut sans_balises = String::with_capacity(html.len());
+    let mut dans = false;
+    for ch in html.chars() {
+        match ch {
+            '<' => {
+                dans = true;
+                sans_balises.push(' ');
+            }
+            '>' => dans = false,
+            _ if !dans => sans_balises.push(ch),
+            _ => {}
+        }
+    }
+    let decode = sans_balises
+        .replace("&quot;", "\"")
+        .replace("&#039;", "'")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+    decode.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+async fn chercher_natif(
+    onglet_faible: std::sync::Weak<Mutex<Onglet>>,
+    requete: &str,
+) -> Vec<Value> {
+    let (jeton, reseau, budget) = {
+        let Some(o) = onglet_faible.upgrade() else {
+            return Vec::new();
+        };
+        let mut garde = o.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(reseau) = garde.reseau() else {
+            return Vec::new();
+        };
+        (garde.nouvelle_recherche(), reseau, garde.budget())
+    };
+    let sources = robot1_resolver::sources_natives(requete);
+    let mut cartes: Vec<Value> = Vec::new();
+    let mut vus: Vec<String> = Vec::new();
+
+    for (idx_src, (api_url, base_url, score_base)) in sources.into_iter().enumerate() {
+        if jeton.est_annulee() || cartes.len() >= 5 {
+            break;
+        }
+        if idx_src > 0 && cartes.len() >= 3 {
+            break;
+        }
+        let doc = match reseau
+            .recuperer(&api_url, net_guard::Genre::Json, &jeton, &budget)
+            .await
+        {
+            net_guard::Statut::Recu(d) => d,
+            _ => continue,
+        };
+        let Ok(val) = serde_json::from_str::<Value>(&doc.texte) else {
+            continue;
+        };
+        let Some(items) = val["query"]["search"].as_array() else {
+            continue;
+        };
+        for (idx_item, it) in items.iter().enumerate() {
+            if cartes.len() >= 5 {
+                break;
+            }
+            let titre = it["title"].as_str().unwrap_or("").trim();
+            if titre.is_empty() {
+                continue;
+            }
+            let slug = robot1_resolver::encoder(&titre.replace(' ', "_"));
+            let url = format!("{base_url}{slug}");
+            if vus.contains(&url) {
+                continue;
+            }
+            vus.push(url.clone());
+            let extrait = nettoyer_extrait_api(it["snippet"].as_str().unwrap_or(""));
+            let apercu = if extrait.is_empty() {
+                "Article encyclopédique prêt à être ouvert.".to_string()
+            } else {
+                engine_bridge::extrait_pertinent(&extrait, requete, 220)
+            };
+            let score = score_base.saturating_sub((idx_item as u8) * 3);
+            let id = cartes.len();
+            cartes.push(json!({
+                "type": "carte",
+                "id": id,
+                "etat": "recu",
+                "url": url,
+                "titre": titre,
+                "apercu": apercu,
+                "texte": extrait,
+                "score": score,
+                "incomplet": false,
+            }));
+        }
+    }
+    cartes
+}
+
 fn chercher(proxy: EventLoopProxy<UserEvent>, demande: &Value) {
     let (Some(tab), Some(query)) = (demande["tabId"].as_u64(), demande["query"].as_str()) else {
         return;
@@ -1478,42 +1626,89 @@ fn chercher(proxy: EventLoopProxy<UserEvent>, demande: &Value) {
 
     let resolution = robot1_resolver::resoudre(query);
     let cibles: Vec<String> = resolution.cibles.iter().map(|c| c.url.clone()).collect();
-    let repli_url = if resolution.repli_webview {
-        let modele = std::env::var("NOVA_MOTEUR_WEB").ok();
-        robot1_resolver::url_repli_webview(query, modele.as_deref())
-    } else {
-        None
-    };
 
     let cle_cache = query.trim().to_lowercase();
     if let Some(sauvegardes) = cache().get(&tab).and_then(|m| m.get(&cle_cache)).cloned() {
-        if !cibles.is_empty() {
-            envoyer(json!({ "type": "cibles", "urls": cibles }));
+        let urls_cache: Vec<String> = sauvegardes
+            .iter()
+            .filter_map(|c| c["url"].as_str().map(String::from))
+            .collect();
+        if !urls_cache.is_empty() {
+            envoyer(json!({ "type": "cibles", "urls": urls_cache }));
             for c in sauvegardes {
                 envoyer(c);
-            }
-            if let Some(u) = repli_url {
-                envoyer(json!({ "type": "repli-webview", "url": u, "query": query }));
             }
             envoyer(json!({ "type": "fin", "erreur": Value::Null }));
             return;
         }
     }
 
-    envoyer(json!({ "type": "cibles", "urls": cibles }));
-
-    if cibles.is_empty() {
-        if let Some(u) = repli_url {
-            envoyer(json!({ "type": "repli-webview", "url": u, "query": query }));
-        }
-        envoyer(json!({ "type": "fin", "erreur": Value::Null }));
-        return;
-    }
-
     // Référence faible AVANT la tâche : « close-tab » détruit l'onglet tout de suite.
     let onglet_faible = Arc::downgrade(&onglet(tab));
     let requete = query.to_string();
     let cle_ecriture = cle_cache;
+
+    if resolution.repli_webview {
+        envoyer(json!({ "type": "cibles", "urls": ["", "", ""] }));
+        runtime().spawn(async move {
+            let mut recoltees = chercher_natif(onglet_faible, &requete).await;
+            if recoltees.len() < 5 {
+                for u in cibles {
+                    if recoltees.len() >= 5 {
+                        break;
+                    }
+                    if recoltees.iter().any(|c| c["url"].as_str() == Some(u.as_str())) {
+                        continue;
+                    }
+                    let id = recoltees.len();
+                    recoltees.push(json!({
+                        "type": "carte",
+                        "id": id,
+                        "etat": "acces_direct",
+                        "url": u,
+                        "score": 40,
+                    }));
+                }
+            }
+            let urls: Vec<String> = recoltees
+                .iter()
+                .filter_map(|c| c["url"].as_str().map(String::from))
+                .collect();
+            envoyer(json!({ "type": "cibles", "urls": urls }));
+            let a_cacher: Vec<Value> = recoltees
+                .iter()
+                .filter(|c| c["etat"] == "recu")
+                .cloned()
+                .collect();
+            for c in recoltees {
+                envoyer(c);
+            }
+            if !a_cacher.is_empty() {
+                let mut tous = cache();
+                let entree = tous.entry(tab).or_default();
+                if entree.len() >= MAX_CACHE_PAR_ONGLET {
+                    if let Some(k) = entree.keys().next().cloned() {
+                        entree.remove(&k);
+                    }
+                }
+                entree.insert(cle_ecriture, a_cacher);
+            }
+            let erreur = if urls.is_empty() {
+                json!("Aucun résultat.")
+            } else {
+                Value::Null
+            };
+            envoyer(json!({ "type": "fin", "erreur": erreur }));
+        });
+        return;
+    }
+
+    envoyer(json!({ "type": "cibles", "urls": cibles }));
+    if cibles.is_empty() {
+        envoyer(json!({ "type": "fin", "erreur": "Aucun résultat." }));
+        return;
+    }
+
     runtime().spawn(async move {
         let mut recoltees: Vec<Value> = Vec::new();
         let fin = recherche::rechercher(onglet_faible, resolution, |e| {
@@ -1535,9 +1730,6 @@ fn chercher(proxy: EventLoopProxy<UserEvent>, demande: &Value) {
                 }
             }
             entree.insert(cle_ecriture, recoltees);
-        }
-        if let Some(u) = repli_url {
-            envoyer(json!({ "type": "repli-webview", "url": u, "query": requete }));
         }
         envoyer(json!({ "type": "fin", "erreur": fin.err().map(|e| e.to_string()) }));
     });
@@ -3357,11 +3549,7 @@ pub mod robot1_resolver {
         pub repli_webview: bool,
     }
 
-    /// Aucun repli DuckDuckGo par défaut : le repli se fait dans la WebView éphémère.
     pub const REPLIS_DEFAUT: &[&str] = &[];
-
-    /// Moteur affiché dans la WebView de repli (surchargeable par `NOVA_MOTEUR_WEB`).
-    pub const MOTEUR_WEB_DEFAUT: &str = "https://search.brave.com/search?q={q}";
 
     // Une règle par ligne : mots déclencheurs (sans accents) | score | URL.
     const REGLES: &str = "\
@@ -3416,18 +3604,30 @@ definition,dico|80|https://fr.wiktionary.org/w/index.php?search={q}";
         out
     }
 
-    /// Construit l'URL sûre (`http`/`https`) à charger dans la WebView de repli.
-    pub fn url_repli_webview(saisie: &str, modele: Option<&str>) -> Option<String> {
+    /// Sources publiques interrogées directement par Nova.
+    pub fn sources_natives(saisie: &str) -> Vec<(String, &'static str, u8)> {
         let saisie = saisie.trim();
         if saisie.is_empty() {
-            return None;
+            return Vec::new();
         }
-        let m = modele
-            .map(str::trim)
-            .filter(|u| (u.starts_with("https://") || u.starts_with("http://")) && u.contains("{q}"))
-            .unwrap_or(MOTEUR_WEB_DEFAUT);
-        let url = m.replace("{q}", &encoder(saisie));
-        url::Url::parse(&url).ok().map(|u| u.to_string())
+        let q = encoder(saisie);
+        vec![
+            (
+                format!("https://fr.wikipedia.org/w/api.php?action=query&list=search&srsearch={q}&srlimit=5&utf8=1&format=json"),
+                "https://fr.wikipedia.org/wiki/",
+                85,
+            ),
+            (
+                format!("https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={q}&srlimit=3&utf8=1&format=json"),
+                "https://en.wikipedia.org/wiki/",
+                72,
+            ),
+            (
+                format!("https://fr.wiktionary.org/w/api.php?action=query&list=search&srsearch={q}&srlimit=2&utf8=1&format=json"),
+                "https://fr.wiktionary.org/wiki/",
+                68,
+            ),
+        ]
     }
 
     pub fn resoudre(saisie: &str) -> Resolution {
@@ -3448,7 +3648,10 @@ definition,dico|80|https://fr.wiktionary.org/w/index.php?search={q}";
         }
 
         let mots: Vec<&str> = saisie.split_whitespace().collect();
-        let bas: Vec<String> = mots.iter().map(|m| normaliser_mot(m)).collect();
+        let bas: Vec<String> = mots
+            .iter()
+            .map(|m| normaliser_mot(m.trim_matches(|c: char| !c.is_alphanumeric())))
+            .collect();
         let question = saisie.ends_with('?')
             || bas.iter().any(|m| MOTS_QUESTION.contains(&m.as_str()));
 
@@ -3580,7 +3783,7 @@ definition,dico|80|https://fr.wiktionary.org/w/index.php?search={q}";
             || TLD_LONGS.contains(&tld.as_str())
     }
 
-    fn encoder(s: &str) -> String {
+    pub fn encoder(s: &str) -> String {
         let mut sortie = String::with_capacity(s.len());
         for o in s.bytes() {
             match o {
@@ -3892,6 +4095,7 @@ pub mod net_guard {
     pub enum Genre {
         Page,
         Script,
+        Json,
     }
 
     /// Corps reçu ; sa place reste comptée dans le budget de l'onglet tant qu'il vit.
@@ -4110,9 +4314,10 @@ pub mod net_guard {
                     .and_then(|v| v.to_str().ok())
                     .unwrap_or("")
                     .to_ascii_lowercase();
-                let attendu = match genre {
-                    Genre::Page => ["text/html", "application/xhtml"],
-                    Genre::Script => ["javascript", "ecmascript"],
+                let attendu: &[&str] = match genre {
+                    Genre::Page => &["text/html", "application/xhtml"],
+                    Genre::Script => &["javascript", "ecmascript"],
+                    Genre::Json => &["application/json", "text/json"],
                 };
                 let bon_genre = attendu.iter().any(|a| genre_recu.contains(a));
                 // Un 503 peut être une page de défi : on lit son début avant de conclure.
@@ -5758,7 +5963,8 @@ mod tests {
 
         let r = resoudre("météo & marées");
         assert!(r.cibles.is_empty() && r.repli_webview);
-        assert!(url_repli_webview("météo & marées", None).unwrap().ends_with("?q=m%C3%A9t%C3%A9o+%26+mar%C3%A9es"));
+        assert_eq!(resoudre("amazon, casque").cibles[0].url, "https://www.amazon.fr/s?k=casque");
+        assert_eq!(resoudre("Wikipédia?").cibles[0].url, "https://fr.wikipedia.org/");
     }
 
     #[test]
@@ -5766,8 +5972,9 @@ mod tests {
         let r = resoudre("amazon wiki youtube github mdn reddit ebay");
         assert_eq!(r.cibles.len(), 5);
         assert!(resoudre("   ").cibles.is_empty() && resoudre("   ").replis.is_empty() && !resoudre("   ").repli_webview);
-        assert!(!resoudre_avec("x", &["https://exemple.org/?s={q}"]).replis[0].contains("duck"));
-        assert!(!url_repli_webview("test", None).unwrap().contains("duck"));
+        let srcs = sources_natives("test");
+        assert!(!srcs.is_empty());
+        assert!(srcs.iter().all(|(u, _, _)| !u.contains("duck") && !u.contains("brave")));
     }
 
     #[test]
